@@ -1,0 +1,26 @@
+[package]
+name = "gse-host"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "GSE native window host"
+
+[dependencies]
+wry = { version = "0.58", features = ["devtools"] }
+tao = "0.38"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "ico"] }
+icns = { version = "0.5", default-features = false, features = ["pngio"] }
+arboard = { version = "3", default-features = false }
+dirs = "7"
+
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+muda = { version = "0.22", default-features = false }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

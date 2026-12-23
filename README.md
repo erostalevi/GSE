@@ -1,0 +1,146 @@
+# GSE (GenericScriptEngine)
+
+Make small 2D games in JavaScript or TypeScript and ship them as **native desktop apps** for macOS and Windows.
+
+GSE uses the webview already in the operating system instead of bundling a browser, so a finished game is a few megabytes. A shipped game loads its files from inside the app: there is no local server and no open port.
+
+> **Status: early (0.1.0).** Tried on macOS (Apple Silicon). Windows is built and tested only in CI and has not been played on a real machine.
+
+## Install
+
+You need [git](https://git-scm.com) and [Node](https://nodejs.org) 22.18 or newer.
+
+**macOS**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/erostalevi/GSE/main/install.sh | sh
+```
+
+**Windows** (PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/erostalevi/GSE/main/install.ps1 | iex
+```
+
+The installer works in `~/.gse` and needs no administrator rights. It downloads the native window from the GitHub release; until a release is published it compiles it instead, which needs [Rust](https://rustup.rs).
+
+## Quick start
+
+```bash
+gse new my-game
+```
+
+```bash
+cd my-game
+```
+
+```bash
+gse dev
+```
+
+`gse dev` opens the game in its own window and reloads it as you edit. When it is ready:
+
+```bash
+gse bundle
+```
+
+The app lands in `release/`. Each system's app is best built on that system.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `gse new [name]` | Create a project through a short wizard (`--yes` accepts defaults) |
+| `gse dev [--players N]` | Run with live reload; `N` windows to try multiplayer |
+| `gse bundle [--target mac\|win]` | Build the `.app` or `.exe` |
+| `gse sync` | Restore GSE libraries after cloning a game (run before `npm install`) |
+| `gse update` | Install the newest GSE and move the project to it |
+| `gse doctor` | Check this machine |
+
+## The manifest
+
+Every project has a `manifest.gse.json`:
+
+```json
+{
+  "name": "grovity",
+  "id": "com.example.grovity",
+  "title": "GS - Grovity",
+  "icon": "./src/assets/icon.png",
+  "version": "0.0.1",
+  "engine": "0.1.0",
+  "app": {
+    "port": 20092,
+    "view": { "width": 600, "height": 600, "resizable": false },
+    "capabilities": ["storage"]
+  }
+}
+```
+
+`port` is used only in development. Anything not listed in `capabilities` is denied: `camera`, `microphone`, `network`, `gamepad`, `clipboard`, `storage`, `fullscreen`. With `network`, list the allowed origins in `app.network`.
+
+## Libraries
+
+**`@gse/runtime`**: `Vector2`/`Vector3` and math, easing, curves and sprite animation, a fixed-step loop with FPS cap, keyboard, mouse and gamepad actions, asset loading, screen scaling and render resolution, Canvas2D sprites and camera, and native window, storage and clipboard calls.
+
+VSync cannot be turned off: system webviews do not offer it.
+
+**`@gse/net`**: multiplayer with an authoritative server, for turn based and realtime games.
+
+## Multiplayer
+
+```bash
+gse new my-online-game --template multiplayer
+```
+
+```
+client  -->  master: "which servers exist?"
+client  -->  probes each one, picks the fastest (or the player picks a region)
+client <-->  game server: inputs up, state down
+```
+
+- Rules live in `shared/`, used by both client and server.
+- Friends join with a room code.
+- `realtime` games get prediction and smoothing; `turn` games send only changes.
+
+To play over the internet you host two things:
+
+1. **The master**, once, for all your games. On a machine with a domain: `GSE_MASTER_KEY=<secret> MASTER_DOMAIN=master.example.com docker compose -f deploy/master/compose.yaml up -d`
+2. **One or more game servers**, from your game's `server/` folder. See its README.
+
+Then set `multiplayer.master` in the game's manifest.
+
+## Opening a shared game
+
+Games are not signed with paid certificates.
+
+- **macOS:** open it once, then System Settings > Privacy & Security > Open Anyway.
+- **Windows:** More info > Run anyway.
+
+## Security notes
+
+- Anyone with a bundled game can extract its files. Never put secrets in a game.
+- Keep the master registration key in the server's environment only.
+- The install command runs code from this repository; read the script first if you prefer.
+
+## Contributing
+
+```bash
+npm ci
+```
+
+```bash
+npm run build && npm test
+```
+
+```bash
+cd host && cargo test && cargo build --release
+```
+
+`node spike/run.mjs` bundles a test app and reports what the webview on your machine allows.
+
+More in [SPEC.md](SPEC.md) and [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md).
+
+## License
+
+[MIT](LICENSE)

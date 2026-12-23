@@ -1,0 +1,47 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: cargo test
+        working-directory: host
+      - run: cargo build --release
+        working-directory: host
+      - name: Create and bundle a multiplayer game
+        shell: bash
+        run: |
+          repo="$PWD"
+          cd "$RUNNER_TEMP"
+          node "$repo/packages/cli/bin/gse.js" new smoke --yes --template multiplayer --id cl.gse.smoke
+          cd smoke
+          npm test
+          npm run typecheck
+          node "$repo/packages/cli/bin/gse.js" bundle
+      - name: Run the webview spike
+        # Informative: a runner has no real display, camera or GPU.
+        continue-on-error: true
+        timeout-minutes: 5
+        run: node spike/run.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gse-host-${{ runner.os }}
+          path: |
+            host/target/release/gse-host
+            host/target/release/gse-host.exe

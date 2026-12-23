@@ -1,0 +1,12 @@
+{
+  "name": "@gse/cli",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": { "gse": "./bin/gse.js" },
+  "files": ["bin", "dist"],
+  "scripts": { "build": "tsc -p ." },
+  "dependencies": {
+    "@gse/schema": "0.1.0",
+    "resedit": "^3.1.1"
+  }
+}

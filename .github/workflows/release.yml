@@ -1,0 +1,74 @@
+# Run by hand with a version. Builds the window host for each platform, records the
+# checksums in the tagged source and publishes the binaries as a GitHub release.
+name: release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, e.g. 0.1.0"
+        required: true
+permissions:
+  contents: read
+jobs:
+  host:
+    strategy:
+      matrix:
+        include:
+          - { os: macos-latest, target: aarch64-apple-darwin, asset: gse-host-darwin-arm64, file: gse-host }
+          - { os: macos-latest, target: x86_64-apple-darwin, asset: gse-host-darwin-x64, file: gse-host }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, asset: gse-host-win32-x64.exe, file: gse-host.exe }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/set-version.mjs "$VERSION"
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo build --release --target ${{ matrix.target }}
+        working-directory: host
+      - run: cp "host/target/${{ matrix.target }}/release/${{ matrix.file }}" "${{ matrix.asset }}"
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+  publish:
+    needs: host
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Version, checksums, tag and release
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/set-version.mjs "$VERSION"
+          npm install --package-lock-only --ignore-scripts
+          node -e '
+            const fs = require("fs"), crypto = require("crypto"), sums = {};
+            for (const name of fs.readdirSync("assets")) {
+              const key = name.replace(/^gse-host-|\.exe$/g, "");
+              sums[key] = crypto.createHash("sha256").update(fs.readFileSync(`assets/${name}`)).digest("hex");
+            }
+            fs.writeFileSync("host/checksums.json", JSON.stringify(sums, null, 2) + "\n");
+          '
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json packages/*/package.json host/Cargo.toml host/checksums.json
+          git commit -m "Release $VERSION"
+          git tag "v$VERSION"
+          git push origin HEAD:main "v$VERSION"
+          gh release create "v$VERSION" assets/* --title "GSE $VERSION" --generate-notes

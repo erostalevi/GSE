@@ -1,0 +1,8 @@
+node_modules/
+dist/
+host/target/
+/hosts/
+.env
+.DS_Store
+*.log
+.claude/

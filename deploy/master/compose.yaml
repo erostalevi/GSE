@@ -1,0 +1,19 @@
+# GSE_MASTER_KEY=<long random secret> MASTER_DOMAIN=master.example.com docker compose up -d
+services:
+  master:
+    build:
+      context: ../..
+      dockerfile: deploy/master/Dockerfile
+    environment:
+      GSE_MASTER_KEY: ${GSE_MASTER_KEY:?set a long random secret}
+      GSE_MASTER_TRUST_PROXY: "1"
+    restart: unless-stopped
+  # Caddy obtains and renews the HTTPS certificate on its own.
+  proxy:
+    image: caddy:2
+    command: caddy reverse-proxy --from ${MASTER_DOMAIN:?set the domain of this server} --to master:20090
+    ports: ["80:80", "443:443"]
+    volumes: ["caddy_data:/data"]
+    restart: unless-stopped
+volumes:
+  caddy_data:
