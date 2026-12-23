@@ -1,0 +1,29 @@
+{
+  "name": "truco",
+  "id": "cl.gse.truco",
+  "title": "Truco Soldado",
+  "icon": "./src/assets/icon.png",
+  "version": "0.0.1",
+  "engine": "0.1.0",
+  "build": {
+    "outDir": "dist"
+  },
+  "app": {
+    "port": 20092,
+    "view": {
+      "width": 640,
+      "height": 680,
+      "resizable": false,
+      "fullscreen": false
+    },
+    "capabilities": [
+      "clipboard",
+      "network",
+      "storage"
+    ]
+  },
+  "multiplayer": {
+    "master": "https://master.example.com",
+    "allow-custom-server": false
+  }
+}

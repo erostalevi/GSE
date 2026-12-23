@@ -34,6 +34,13 @@ jobs:
           npm test
           npm run typecheck
           node "$repo/packages/cli/bin/gse.js" bundle
+      - name: Test and build the sample games
+        shell: bash
+        run: |
+          repo="$PWD"
+          for sample in samples/*/; do
+            (cd "$sample" && node "$repo/packages/cli/bin/gse.js" sync && npm install --no-audit --no-fund && npm test && npm run typecheck && npm run build)
+          done
       - name: Run the webview spike
         # Informative: a runner has no real display, camera or GPU.
         continue-on-error: true

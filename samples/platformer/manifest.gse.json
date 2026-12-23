@@ -1,0 +1,30 @@
+{
+  "name": "platformer",
+  "id": "cl.gse.platformer",
+  "title": "GSE Platformer",
+  "icon": "./src/assets/icon.png",
+  "version": "0.0.1",
+  "engine": "0.1.0",
+  "build": {
+    "outDir": "dist"
+  },
+  "app": {
+    "port": 20092,
+    "view": {
+      "width": 960,
+      "height": 540,
+      "resizable": false,
+      "fullscreen": false
+    },
+    "capabilities": [
+      "clipboard",
+      "gamepad",
+      "network",
+      "storage"
+    ]
+  },
+  "multiplayer": {
+    "master": "https://master.example.com",
+    "allow-custom-server": false
+  }
+}

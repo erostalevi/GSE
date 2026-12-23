@@ -1,5 +1,5 @@
 // Sets one version across the repository: node scripts/set-version.mjs 0.2.0
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const version = process.argv[2];
 if (!/^\d+\.\d+\.\d+$/.test(version ?? "")) {
@@ -15,3 +15,8 @@ for (const file of files) {
 }
 const cargo = "host/Cargo.toml";
 writeFileSync(cargo, readFileSync(cargo, "utf8").replace(/^version = ".*"$/m, `version = "${version}"`));
+
+for (const sample of readdirSync("samples", { withFileTypes: true }).filter((e) => e.isDirectory())) {
+  const file = `samples/${sample.name}/manifest.gse.json`;
+  writeFileSync(file, readFileSync(file, "utf8").replace(/("engine"\s*:\s*")[^"]*(")/, `$1${version}$2`));
+}

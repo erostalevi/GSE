@@ -79,6 +79,15 @@ test("input reports presses once and forgets keys on blur", () => {
   assert.equal(input.isDown("jump"), false);
 });
 
+test("typing in a text field is left alone", () => {
+  const target = new EventTarget();
+  const input = createInput({ left: ["KeyA"] }, { target, gamepads: () => [] });
+  const event = Object.assign(new Event("keydown", { cancelable: true }), { code: "KeyA" });
+  Object.defineProperty(event, "target", { value: { tagName: "INPUT" } });
+  target.dispatchEvent(event);
+  assert.deepEqual([event.defaultPrevented, input.isDown("left")], [false, false]);
+});
+
 test("screen scaling keeps the aspect ratio", () => {
   const view = computeViewport({ width: 100, height: 100 }, { width: 400, height: 250 }, "fit");
   assert.deepEqual([view.width, view.height, view.x, view.y], [250, 250, 75, 0]);

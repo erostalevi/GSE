@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>GSE Jokenpo</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #1c1e2e; color: #fff; font: 16px sans-serif; user-select: none; }
+      section { display: flex; flex-direction: column; gap: 14px; align-items: center; padding-top: 40px; text-align: center; }
+      input, button, select { font: inherit; padding: 6px 12px; }
+      .picks { display: flex; gap: 10px; }
+      .picks button { font-size: 40px; padding: 12px 18px; }
+      #code-label { font-size: 26px; letter-spacing: 2px; }
+      #score { font-size: 48px; }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <section id="menu">
+      <h1>Jokenpo</h1>
+      <div id="region"></div>
+      <button id="create">Create room</button>
+      <div><input id="code" placeholder="Room code" autocomplete="off" /> <button id="join">Join</button></div>
+      <p id="status">Connecting...</p>
+    </section>
+    <section id="table" hidden>
+      <div id="code-label"></div>
+      <button id="copy">Copy code</button>
+      <div id="score"></div>
+      <div id="message"></div>
+      <div class="picks">
+        <button data-pick="rock">✊</button>
+        <button data-pick="paper">✋</button>
+        <button data-pick="scissors">✌️</button>
+      </div>
+      <p id="last"></p>
+      <button id="leave">Leave room</button>
+    </section>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

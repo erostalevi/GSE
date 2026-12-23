@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>GSE Platformer</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #0f111a; color: #fff; font: 15px sans-serif; overflow: hidden; user-select: none; }
+      #menu { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 12px; align-items: center; padding-top: 60px; }
+      #hud { position: absolute; z-index: 1; top: 10px; left: 16px; right: 16px; display: flex; gap: 14px; align-items: center; }
+      input, button, select { font: inherit; padding: 5px 10px; }
+      canvas { cursor: crosshair; }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <div id="menu">
+      <h1>GSE Platformer</h1>
+      <div id="region"></div>
+      <button id="create">Create room</button>
+      <div><input id="code" placeholder="Room code" autocomplete="off" /> <button id="join">Join</button></div>
+      <p>A/D run · W or Space jump (twice) · S fast fall · Shift or right click dash · mouse aim and shoot</p>
+      <p id="status">Connecting...</p>
+    </div>
+    <div id="hud" hidden><span id="room"></span><button id="copy">Copy code</button><span id="scores"></span></div>
+    <canvas id="game"></canvas>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

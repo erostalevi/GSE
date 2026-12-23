@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Truco Soldado</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #14532d; color: #fff; font: 15px sans-serif; user-select: none; }
+      section { display: flex; flex-direction: column; gap: 10px; align-items: center; padding-top: 16px; text-align: center; }
+      input, button, select { font: inherit; padding: 6px 12px; }
+      .row { display: flex; gap: 10px; justify-content: center; align-items: center; min-height: 96px; flex-wrap: wrap; }
+      .card { width: 62px; height: 90px; border-radius: 8px; border: 2px solid #ddd; background: #fff; color: #111; font-size: 26px; padding: 0; display: flex; align-items: center; justify-content: center; }
+      .card.red { color: #c1121f; }
+      .card.manilha { border-color: #ffb703; box-shadow: 0 0 8px #ffb703; }
+      .card.back { background: repeating-linear-gradient(45deg, #7f1d1d, #7f1d1d 6px, #991b1b 6px, #991b1b 12px); }
+      button.card:not(:disabled):hover { transform: translateY(-6px); cursor: pointer; }
+      button.card:disabled { opacity: 0.75; }
+      .slot { display: flex; flex-direction: column; gap: 2px; align-items: center; font-size: 12px; }
+      #score { font-size: 30px; }
+      #log { min-height: 92px; font-size: 13px; opacity: 0.85; line-height: 1.4; }
+      #actions { min-height: 36px; }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <section id="menu">
+      <h1>Truco Soldado</h1>
+      <div id="region"></div>
+      <button id="create">Create room</button>
+      <div><input id="code" placeholder="Room code" autocomplete="off" /> <button id="join">Join</button></div>
+      <p id="status">Connecting...</p>
+    </section>
+    <section id="table" hidden>
+      <div><span id="code-label"></span> <button id="copy">Copy code</button> <button id="leave">Leave</button></div>
+      <div id="score"></div>
+      <div class="row" id="rival"></div>
+      <div class="row"><div class="slot" id="vira"></div><div class="row" id="tricks"></div></div>
+      <div id="message"></div>
+      <div class="row" id="hand"></div>
+      <div class="row" id="actions" style="min-height: 36px"></div>
+      <div id="log"></div>
+    </section>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

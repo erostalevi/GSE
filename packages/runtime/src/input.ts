@@ -9,6 +9,10 @@ export interface InputOptions {
 
 const DEAD_ZONE = 0.5;
 
+/** Keys typed into a form field belong to the field, not to the game. */
+const isTyping = (target: any) =>
+  Boolean(target) && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable === true);
+
 export function createInput<A extends string>(bindings: Record<A, readonly string[]>, options: InputOptions = {}) {
   const target = options.target ?? window;
   const gamepads = options.gamepads ?? (() => navigator.getGamepads?.() ?? []);
@@ -24,6 +28,7 @@ export function createInput<A extends string>(bindings: Record<A, readonly strin
   };
   const listeners: Record<string, (event: any) => void> = {
     keydown: (e) => {
+      if (isTyping(e.target)) return;
       // Keep arrows and space from scrolling the page.
       if (bound.has(e.code)) e.preventDefault?.();
       if (!e.repeat) press(e.code);

@@ -14,6 +14,7 @@ First working version of the design in [SPEC.md](../SPEC.md): CLI, native window
 | `packages/runtime/` | game utilities and native calls |
 | `packages/net/` | protocol, game server, master, client, server selection |
 | `templates/` | single player and multiplayer starters |
+| `samples/` | jokenpo, truco and platformer games; CI tests and builds them |
 | `install.sh`, `install.ps1`, `install.mjs` | installation |
 | `deploy/master/`, `.github/workflows/`, `spike/` | deployment, CI, release, webview checks |
 
@@ -58,8 +59,23 @@ flowchart LR
 | Audio from the archive and blobs, WebAudio, WASM | work |
 | Frame rate | 30 fps with macOS Low Power Mode on; not measured without it |
 
+## CI results (GitHub Actions, first push)
+Both jobs passed: tests, host build, bundling a multiplayer game and the spike in a packaged app.
+
+| Check | macOS runner | Windows runner |
+|---|---|---|
+| Origin, secure context | `gse://app`, yes | `http://gse.localhost`, yes |
+| `ws://` localhost, unlisted origin blocked, archive audio, WASM, bridge | pass | pass |
+| Frame rate | 60 fps | 65 fps |
+| Camera/mic API without the capability | absent | present; the native permission handler denies it |
+
+Runners have no real camera or display, so capture and frame rate still need a real machine.
+
+## Fix after first use
+Game key bindings called `preventDefault` on keys typed into text fields, so room codes with bound letters could not be typed. `createInput` now ignores key presses from inputs, text areas, selects and editable elements (covered by a test).
+
 ## Risks and pending
-- Windows: never run on a real machine; icon and version stamping of the `.exe` not tried on a real executable locally.
+- Windows: passes in CI but has not been used by a person; the `.exe` icon and version details were not inspected.
 - Real camera/microphone capture, gamepad and pointer lock need a person to try them.
 - Realtime play was only tested on localhost, without latency or packet loss.
 - Multiplayer over the internet (TLS, real master and servers) not deployed or tested.

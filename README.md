@@ -46,6 +46,10 @@ gse bundle
 
 The app lands in `release/`. Each system's app is best built on that system.
 
+## Samples
+
+[samples/](samples/) has three small multiplayer games: rock paper scissors, truco and a platform shooter.
+
 ## Commands
 
 | Command | What it does |
