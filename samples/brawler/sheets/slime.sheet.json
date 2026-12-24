@@ -1,0 +1,7 @@
+{
+  "format": 1,
+  "images": ["assets/slime.png"],
+  "frames": [{"i":0,"x":0,"y":0,"w":16,"h":16}],
+  "clips": {"idle":{"frames":[0],"fps":1,"mode":"loop"}},
+  "anchor": [0.5,1]
+}

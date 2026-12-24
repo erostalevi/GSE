@@ -1,0 +1,75 @@
+{
+  "format": 1,
+  "speed": 130,
+  "jump": 330,
+  "gravity": 900,
+  "fall": 360,
+  "weight": 1,
+  "airJumps": 1,
+  "dash": {"speed":300,"ticks":9},
+  "clips": {"idle":"idle","run":"run","jump":"jump","fall":"fall","dash":"dash","hurt":"hurt"},
+  "moves": {
+    "jab": {
+      "clip": "jab",
+      "startup": 4,
+      "active": 3,
+      "recovery": 9,
+      "damage": 4,
+      "knockback": {"base":80,"growth":1.6,"angle":40},
+      "hitstop": 4,
+      "box": [4,-15,14,12],
+      "sound": "hit",
+      "effect": "spark"
+    },
+    "side": {
+      "clip": "side",
+      "startup": 9,
+      "active": 6,
+      "recovery": 16,
+      "damage": 10,
+      "knockback": {"base":150,"growth":2.4,"angle":35},
+      "hitstop": 7,
+      "box": [-8,-17,28,15],
+      "sound": "hit",
+      "effect": "spark",
+      "lunge": [130,0]
+    },
+    "up": {
+      "clip": "up",
+      "startup": 6,
+      "active": 5,
+      "recovery": 14,
+      "damage": 8,
+      "knockback": {"base":160,"growth":2.2,"angle":85},
+      "hitstop": 4,
+      "box": [-10,-32,20,18],
+      "sound": "hit",
+      "effect": "spark",
+      "lunge": [0,260]
+    },
+    "down": {
+      "clip": "down",
+      "startup": 7,
+      "active": 4,
+      "recovery": 15,
+      "damage": 9,
+      "knockback": {"base":130,"growth":2,"angle":70},
+      "hitstop": 4,
+      "box": [-16,-9,32,10],
+      "sound": "hit",
+      "effect": "spark"
+    },
+    "air": {
+      "clip": "air",
+      "startup": 5,
+      "active": 10,
+      "recovery": 8,
+      "damage": 7,
+      "knockback": {"base":110,"growth":1.8,"angle":50},
+      "hitstop": 4,
+      "box": [-12,-22,24,24],
+      "sound": "hit",
+      "effect": "spark"
+    }
+  }
+}

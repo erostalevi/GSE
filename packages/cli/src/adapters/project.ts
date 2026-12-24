@@ -45,7 +45,7 @@ export async function syncPackages(dir: string): Promise<string[]> {
   const pkg = JSON.parse(await readFile(join(dir, "package.json"), "utf8")) as {
     dependencies?: Record<string, string>;
   };
-  const names = ["runtime", "net"].filter((n) => pkg.dependencies?.[`@gse/${n}`]?.startsWith("file:"));
+  const names = ["runtime", "net", "compile"].filter((n) => pkg.dependencies?.[`@gse/${n}`]?.startsWith("file:"));
   const changed: string[] = [];
   for (const name of names) {
     const source = join(root, "packages", name);

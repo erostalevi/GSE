@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "sheet": "slime",
+  "w": 16,
+  "h": 16,
+  "body": "sensor",
+  "code": "objects/spring",
+  "props": {},
+  "placeable": true
+}

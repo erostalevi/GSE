@@ -1,0 +1,14 @@
+{
+  "name": "brawler",
+  "id": "cl.gse.brawler",
+  "title": "GSE Brawler",
+  "icon": "./assets/icon.png",
+  "version": "0.0.1",
+  "engine": "0.1.0",
+  "build": {"outDir":"dist"},
+  "app": {
+    "port": 20092,
+    "view": {"width":960,"height":540,"resizable":true,"fullscreen":false},
+    "capabilities": ["gamepad","storage","fullscreen"]
+  }
+}
