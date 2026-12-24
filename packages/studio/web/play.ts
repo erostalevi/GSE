@@ -30,6 +30,28 @@ const time = h("span", { class: "mono" });
 const watch = h("div", {});
 const errors = h("div", {});
 
+/** Removes every link to a shared handler, so a failing one stops running. Undo brings it back. */
+async function turnOff(handler: string) {
+  type Linked = { events?: Record<string, { handler: string }[]>; objects?: Linked[] };
+  const unlink = (item: Linked) => {
+    for (const [event, links] of Object.entries(item.events ?? {})) item.events![event] = links.filter((l) => l.handler !== handler);
+  };
+  for (const path of app.project.overview.files.filter((f) => /^(levels|objects|fighters)\/.*\.json$/.test(f))) {
+    if (!app.project.text(path)?.includes(`"${handler}"`)) continue;
+    await app.project.edit<Linked & { moves?: Record<string, { onHit?: { handler: string }[] }> }>(path, (data) => {
+      [data, ...(data.objects ?? [])].forEach(unlink);
+      for (const move of Object.values(data.moves ?? {})) if (move.onHit) move.onHit = move.onHit.filter((l) => l.handler !== handler);
+    });
+  }
+  toast(`${handler} is turned off. Undo brings it back.`);
+}
+
+function errorCard(message: string) {
+  const [, shared, name] = /^code\/shared\/(\w+)\.gse (\w+)\(\)/.exec(message) ?? [];
+  return h("div", { class: "card error-text" }, message,
+    name && h("button", { class: "outline", onClick: () => void turnOff(`${shared}.${name}`) }, "Turn this handler off"));
+}
+
 addEventListener("message", (event) => {
   if (!frame || event.source !== frame.contentWindow || (event.data as { gse?: string })?.gse !== "state") return;
   state = event.data as State;
@@ -39,7 +61,7 @@ addEventListener("message", (event) => {
   if (document.activeElement !== slider) slider.value = String(state.cursor);
   time.textContent = `t−${((state.length - 1 - state.cursor) / 60).toFixed(2)}s`;
   watch.replaceChildren(...state.watched.map((w) => h("div", { class: "row mono" }, h("span", { class: "dim" }, `${w.object}.${w.label}`), h("span", { class: "grow" }), JSON.stringify(w.value))));
-  errors.replaceChildren(...state.errors.map((e) => h("div", { class: "card error-text" }, e)));
+  errors.replaceChildren(...state.errors.map(errorCard));
 });
 
 async function start() {

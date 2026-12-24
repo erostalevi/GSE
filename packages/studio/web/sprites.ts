@@ -174,6 +174,17 @@ const picker = h("input", { type: "file", multiple: true, accept: ".png,.jpg,.jp
   picker.value = "";
 } });
 
+/** Moves frame events along when frames are moved or removed. */
+function spliceFrames(clip: Sheet["clips"][string], at: number, remove: number, insertFrom?: number) {
+  const items = clip.frames.map((frame, i) => ({ frame, event: clip.events?.[i] }));
+  if (insertFrom === undefined) items.splice(at, remove);
+  else items.splice(at, 0, ...items.splice(insertFrom, 1));
+  clip.frames = items.map((i) => i.frame);
+  const events = Object.fromEntries(items.flatMap((item, i) => (item.event ? [[String(i), item.event]] : [])));
+  if (Object.keys(events).length) clip.events = events;
+  else delete clip.events;
+}
+
 function strip(data: Sheet) {
   const current = clip();
   const shownFrames = current ? current.frames : data.frames.map((_, i) => i);
@@ -189,14 +200,14 @@ function strip(data: Sheet) {
       onDrop: (e: DragEvent) => {
         e.preventDefault();
         const from = Number(e.dataTransfer?.getData("text/plain"));
-        if (current && Number.isInteger(from)) edit((s) => s.clips[clipName].frames.splice(n, 0, ...s.clips[clipName].frames.splice(from, 1)));
+        if (current && Number.isInteger(from)) edit((s) => spliceFrames(s.clips[clipName], n, 0, from));
       },
     }, small, String(n + 1));
   });
   return h("div", { class: "strip" }, buttons, current && plus("Add frame", () => {
     const choice = Number(prompt(`Frame number to add (1 to ${data.frames.length})`, String(frameIndex() + 2)));
     if (Number.isInteger(choice) && choice >= 1 && choice <= data.frames.length) edit((s) => s.clips[clipName].frames.push(choice - 1));
-  }), current && current.frames.length > 1 && h("button", { onClick: () => ((position = 0), edit((s) => s.clips[clipName].frames.splice(position, 1))) }, "Remove frame"));
+  }), current && current.frames.length > 1 && h("button", { onClick: () => ((position = 0), edit((s) => spliceFrames(s.clips[clipName], position, 1))) }, "Remove frame"));
 }
 
 export function spritesView(target: App): View {
@@ -237,6 +248,14 @@ export function spritesView(target: App): View {
       current ? section("Clip", null,
         field("fps", current.fps, (v) => (edit((s) => (s.clips[clipName].fps = v)), setTimeout(play, 50)), { min: 0.1, max: 120 }),
         choose("mode", current.mode, ["loop", "once", "pingpong"], (v) => edit((s) => (s.clips[clipName].mode = v as "loop"))),
+        field(`event on frame ${position + 1}`, current.events?.[position] ?? "", (v) => edit((s) => {
+          const events = { ...s.clips[clipName].events };
+          const name = String(v).trim();
+          if (/^[A-Za-z_]\w*$/.test(name)) events[position] = name;
+          else delete events[position];
+          if (Object.keys(events).length) s.clips[clipName].events = events;
+          else delete s.clips[clipName].events;
+        })),
         h("label", { class: "field" }, h("span", {}, "Onion skin"), h("input", { type: "checkbox", checked: onion, onChange: () => ((onion = !onion), draw()) }))) : h("div", { class: "dim" }, "Add an animation with +."),
       boxFields("hurt"),
       boxFields("hit"),

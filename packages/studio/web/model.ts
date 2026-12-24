@@ -1,5 +1,5 @@
 /** Editing rules for levels and names. No page code, so they can be tested. */
-import type { Level, PlacedObject } from "@gse/runtime/formats";
+import { launch, type Fighter, type Level, type Move, type PlacedObject } from "@gse/runtime/formats";
 
 export type Cell = [number, number];
 
@@ -89,4 +89,24 @@ export function renameScript(data: unknown, from: string, to: string): boolean {
 export function paintLine(grid: number[][], [ax, ay]: Cell, [bx, by]: Cell, tile: number) {
   const steps = Math.max(Math.abs(bx - ax), Math.abs(by - ay), 1);
   for (let i = 0; i <= steps; i++) paint(grid, [Math.round(ax + ((bx - ax) * i) / steps), Math.round(ay + ((by - ay) * i) / steps)], tile);
+}
+
+/**
+ * Where a hit at `percent` damage carries a target, while it cannot act: the same rules as
+ * the game, without walls. Offsets from where it was hit, one point per tick.
+ */
+export function knockbackPath(move: Pick<Move, "knockback" | "damage">, target: Pick<Fighter, "weight" | "gravity" | "fall">, percent: number): [number, number][] {
+  const dt = 1 / 60;
+  let { vx, vy, stun } = launch(move, target.weight, percent + move.damage);
+  const path: [number, number][] = [[0, 0]];
+  let x = 0;
+  let y = 0;
+  for (let tick = 0; tick < stun; tick++) {
+    vx = vx > 0 ? Math.max(0, vx - 200 * dt) : Math.min(0, vx + 200 * dt);
+    vy = Math.min(vy + target.gravity * dt, target.fall);
+    x += vx * dt;
+    y += vy * dt;
+    path.push([x, y]);
+  }
+  return path;
 }

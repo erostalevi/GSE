@@ -1,7 +1,32 @@
 /** Characters (movement and actions) and the sounds and effects board. */
 import { MOVES, type Effects, type Fighter, type Move } from "@gse/runtime/formats";
+import { knockbackPath } from "./model.ts";
 import { sheetOf, typeOf, type App, type View } from "./app.ts";
 import { api, askName, choose, field, fileUrl, h, item, plus, section, toast } from "./core.ts";
+
+/** Where the action throws a target of this character at three damage levels. */
+function knockbackPreview(move: Move, target: Fighter) {
+  const canvas = h("canvas", { width: 520, height: 260, "aria-label": "Knockback at 0, 60 and 120 percent" });
+  const paths = ([[0, "#5fd0c5"], [60, "#ffc76e"], [120, "#ff7a70"]] as const).map(([percent, color]) => ({ percent, color, points: knockbackPath(move, target, percent) }));
+  const all = paths.flatMap((p) => p.points);
+  const [left, right] = [Math.min(-20, ...all.map((p) => p[0])), Math.max(20, ...all.map((p) => p[0]))];
+  const [top, bottom] = [Math.min(-20, ...all.map((p) => p[1])), Math.max(20, ...all.map((p) => p[1]))];
+  const scale = Math.min(3, 480 / (right - left), 220 / (bottom - top));
+  const context = canvas.getContext("2d")!;
+  const at = ([x, y]: [number, number]): [number, number] => [20 + (x - left) * scale, 20 + (y - top) * scale];
+  context.font = "12px ui-monospace, monospace";
+  context.fillStyle = "#a3a3b8";
+  context.fillRect(...at([-6, -8]), 12 * scale, 16 * scale);
+  paths.forEach(({ percent, color, points }, n) => {
+    context.strokeStyle = context.fillStyle = color;
+    context.beginPath();
+    points.forEach((p, i) => (i ? context.lineTo(...at(p)) : context.moveTo(...at(p))));
+    context.stroke();
+    const end = points.at(-1)!;
+    context.fillText(`${percent}%  ${Math.round(end[0])}, ${Math.round(-end[1])} px`, 8, 252 - (2 - n) * 14);
+  });
+  return canvas;
+}
 
 let character = "";
 let action: (typeof MOVES)[number] = "jab";
@@ -47,6 +72,9 @@ export function charactersView(app: App): View {
   const setMove = (edit: (m: Move) => void) => change((f) => edit(f.moves[action]!));
   const sounds = Object.keys(effects(app)[1].sounds);
   const particles = Object.keys(effects(app)[1].effects);
+  const handlers = Object.entries(app.project.overview.scripts)
+    .filter(([file]) => file.startsWith("code/shared/"))
+    .flatMap(([file, meta]) => meta.functions.map((f) => `${file.slice("code/shared/".length, -4)}.${f.name}`));
   const total = move ? move.startup + move.active + move.recovery : 0;
 
   const movement = section("Movement", null,
@@ -68,12 +96,14 @@ export function charactersView(app: App): View {
     main: h("div", { class: "page" }, movement,
       timeline ?? h("button", { class: "outline", onClick: () => change((f) => (f.moves[action] = {
         clip: clips[0] ?? "idle", startup: 4, active: 3, recovery: 9, damage: 4, knockback: { base: 80, growth: 1.6, angle: 40 }, hitstop: 4, box: [4, -15, 14, 12],
-      })) }, `Add the ${action} action`)),
+      })) }, `Add the ${action} action`),
+      move && section("Knockback preview", null, knockbackPreview(move, data), h("div", { class: "dim" }, "Against this character, facing right, until it can act again. Walls and floor are ignored."))),
     right: move ? [
       section("Attack", null,
         choose("clip", move.clip, clips.includes(move.clip) ? clips : [move.clip, ...clips], (v) => setMove((m) => (m.clip = v))),
         choose("sound", move.sound ?? "", ["", ...sounds], (v) => setMove((m) => (v ? (m.sound = v) : delete m.sound))),
-        choose("effect", move.effect ?? "", ["", ...particles], (v) => setMove((m) => (v ? (m.effect = v) : delete m.effect)))),
+        choose("effect", move.effect ?? "", ["", ...particles], (v) => setMove((m) => (v ? (m.effect = v) : delete m.effect))),
+        choose("on hit", move.onHit?.[0]?.handler ?? "", ["", ...handlers], (v) => setMove((m) => (v ? (m.onHit = [{ handler: v }]) : delete m.onHit)))),
       section("Combat", null,
         field("damage", move.damage, (v) => setMove((m) => (m.damage = v))),
         field("push", move.knockback.base, (v) => setMove((m) => (m.knockback.base = v))),

@@ -4,8 +4,7 @@
  * be paused, rewound, replayed and tested.
  */
 import {
-  MOVES, parseRows, type Fighter, type Level, type Move, type ObjectType, type PlacedObject, type BoxTuple, type Sheet,
-} from "./formats.ts";
+  MOVES, parseRows, type Fighter, type Level, type Move, type ObjectType, type PlacedObject, type BoxTuple, type Sheet, launch } from "./formats.ts";
 import { createTilemap, moveAndCollide, type TileKind } from "./tilemap.ts";
 
 export const TICKS = 60;
@@ -85,6 +84,7 @@ export interface WorldObject {
   bumping: boolean;
   outside: boolean;
   animationEnded: number;
+  frameEvent?: { since: number; clip: string; step: number };
   fighter: FighterState | null;
 }
 
@@ -145,18 +145,23 @@ export const placeBox = (object: WorldObject, [x, y, w, h]: BoxTuple): Box => ({
   h,
 });
 
+/** Where in a clip's frame list playback is after some steps of its own frame rate. */
+function clipPosition(clip: Sheet["clips"][string], step: number): number {
+  const n = clip.frames.length;
+  if (clip.mode === "once") return Math.min(step, n - 1);
+  if (clip.mode === "pingpong" && n > 2) {
+    const at = step % (n * 2 - 2);
+    return at < n ? at : n * 2 - 2 - at;
+  }
+  return step % n;
+}
+
+const clipStep = (clip: Sheet["clips"][string], ticks: number) => Math.max(0, Math.floor((ticks / TICKS) * clip.fps));
+
 /** Which frame of a clip shows after some ticks. */
 export function clipFrame(sheet: Sheet, name: string, ticks: number): number {
   const clip = sheet.clips[name] ?? Object.values(sheet.clips)[0];
-  if (!clip) return 0;
-  const step = Math.max(0, Math.floor((ticks / TICKS) * clip.fps));
-  const n = clip.frames.length;
-  if (clip.mode === "once") return clip.frames[Math.min(step, n - 1)];
-  if (clip.mode === "pingpong" && n > 2) {
-    const at = step % (n * 2 - 2);
-    return clip.frames[at < n ? at : n * 2 - 2 - at];
-  }
-  return clip.frames[step % n];
+  return clip ? clip.frames[clipPosition(clip, clipStep(clip, ticks))] : 0;
 }
 
 export function createWorld(options: WorldOptions) {
@@ -382,7 +387,11 @@ export function createWorld(options: WorldOptions) {
   }
 
   function runLinks(object: WorldObject, event: string) {
-    for (const link of object.events[event] ?? []) {
+    runList(object, object.events[event] ?? []);
+  }
+
+  function runList(object: WorldObject, links: NonNullable<PlacedObject["events"]>[string]) {
+    for (const link of links) {
       const [file, name] = link.handler.split(".");
       const script = `shared/${file}`;
       const info = scripts[script]?.meta.functions.find((f) => f.name === name);
@@ -516,10 +525,9 @@ export function createWorld(options: WorldOptions) {
       later(attacker, "onStrike", handle(target));
       const fighter = fighters[types[target.type].fighter ?? ""];
       const percent = (target.fighter?.percent ?? 0) + move.damage;
-      const speed = (move.knockback.base + move.knockback.growth * percent) / (fighter?.weight ?? 1);
-      const angle = (move.knockback.angle * Math.PI) / 180;
-      hurt(target, move.damage, Math.cos(angle) * speed * attacker.facing, -Math.sin(angle) * speed,
-        Math.min(90, Math.round(speed / 12)), attacker);
+      const { speed, vx, vy, stun } = launch(move, fighter?.weight ?? 1, percent);
+      hurt(target, move.damage, vx * attacker.facing, vy, stun, attacker);
+      if (move.onHit) queue.push(() => runList(target, move.onHit!));
       state.freeze = Math.max(state.freeze, move.hitstop);
       const where = { x: at.x + at.w / 2, y: at.y + at.h / 2 };
       if (move.sound) output.push({ kind: "sound", name: move.sound, ...where });
@@ -692,6 +700,33 @@ export function createWorld(options: WorldOptions) {
     }
   }
 
+  /** Sends the events attached to animation frames, to the one object showing them. */
+  function frameEvents() {
+    for (const object of state.objects) {
+      const clip = sheets[types[object.type].sheet ?? ""]?.clips[object.clip];
+      if (!clip?.events) continue;
+      const step = clipStep(clip, state.tick - object.clipSince);
+      const done = object.frameEvent?.since === object.clipSince && object.frameEvent.clip === object.clip ? object.frameEvent.step : -1;
+      // Each frame once, even when the game froze for a while.
+      for (let at = Math.max(done + 1, step - clip.frames.length + 1); at <= step; at++) {
+        if (clip.mode === "once" && at >= clip.frames.length) break;
+        const name = clip.events[clipPosition(clip, at)];
+        if (name) queue.push(() => notify(object, name));
+      }
+      object.frameEvent = { since: object.clipSince, clip: object.clip, step };
+    }
+  }
+
+  /** A custom event for one object only: its `@on` functions and linked handlers. */
+  function notify(object: WorldObject, event: string) {
+    for (const script of object.scripts) {
+      for (const info of scripts[script]?.meta.functions ?? []) {
+        if (info.on.includes(event)) call(object, script, info.name);
+      }
+    }
+    if (!BUILT_IN.includes(event)) runLinks(object, event);
+  }
+
   function drain() {
     // Bounded, so two objects that keep sending to each other cannot hang the game.
     for (let n = 0; queue.length && n < 1000; n++) queue.shift()!();
@@ -744,6 +779,7 @@ export function createWorld(options: WorldOptions) {
     touches();
     uses();
     animationEnds();
+    frameEvents();
     drain();
     state.previous = structuredClone(buttons);
     state.tick++;

@@ -100,6 +100,15 @@ export interface Move {
   lunge?: [number, number];
   sound?: string;
   effect?: string;
+  /** Shared handlers that run on whatever this action hits. */
+  onHit?: { handler: string; params?: Record<string, unknown> }[];
+}
+
+/** How an action throws a target that ends up at `percent` damage. Angles go up from forward. */
+export function launch(move: Pick<Move, "knockback">, weight: number, percent: number) {
+  const speed = (move.knockback.base + move.knockback.growth * percent) / weight;
+  const angle = (move.knockback.angle * Math.PI) / 180;
+  return { speed, vx: Math.cos(angle) * speed, vy: -Math.sin(angle) * speed, stun: Math.min(90, Math.round(speed / 12)) };
 }
 
 export const MOVES = ["jab", "side", "up", "down", "air"] as const;
@@ -315,6 +324,7 @@ export function parseFighter(v: unknown, where = "fighter"): Fighter {
       ...(m.lunge !== undefined && { lunge: pair(m.lunge, at) }),
       ...(m.sound !== undefined && { sound: text(m.sound, at) }),
       ...(m.effect !== undefined && { effect: text(m.effect, at) }),
+      ...(m.onHit !== undefined && { onHit: events({ onHit: m.onHit }, `${at}.onHit`)!.onHit }),
     };
   }
   const clip = (name: string) => key(text(clips[name], `${where}.clips.${name}`), where);

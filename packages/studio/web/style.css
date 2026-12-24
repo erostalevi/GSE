@@ -116,3 +116,4 @@ dialog.wide { width: min(760px, 92vw); max-height: 88vh; }
 .tree .item small { margin-left: auto; }
 .tree .match { font: 11px var(--mono); color: var(--dim); padding: 0 10px 4px 34px; white-space: nowrap; overflow: hidden; }
 .pane .conflict[hidden] { display: none; }
+section canvas, .page canvas { max-width: 100%; }

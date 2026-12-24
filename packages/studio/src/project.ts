@@ -63,10 +63,12 @@ export function builtInEvents(type: { body: "none" | "sensor" | "dynamic"; fight
 }
 
 /** What an object's Events panel shows: the events it can receive and the ones it sends. */
-export function eventsOf(type: Parameters<typeof builtInEvents>[0], scripts: ScriptMeta[], links: readonly string[] = []) {
+export function eventsOf(type: Parameters<typeof builtInEvents>[0], scripts: ScriptMeta[], links: readonly string[] = [], frames: readonly string[] = []) {
   const listens = new Map<string, { name: string; label: string; custom: boolean; handled: boolean }>(
     builtInEvents(type).map((name) => [name, { name, label: name, custom: false, handled: false }]),
   );
+  // Events its animation frames send.
+  for (const name of frames) if (!listens.has(name)) listens.set(name, { name, label: name, custom: true, handled: false });
   for (const item of scripts.flatMap((s) => s.listens)) {
     const known = listens.get(item.name);
     if (known) known.handled = true;
@@ -205,13 +207,15 @@ export async function openProject(root: string) {
       if (!path.startsWith("objects/")) continue;
       const type = value as ReturnType<typeof parseObjectType>;
       const name = path.slice("objects/".length, -".object.json".length);
-      events[name] = eventsOf(type, metaOf(type.code), Object.keys(type.events ?? {}));
+      const sheet = data.get(`sheets/${type.sheet}.sheet.json`) as ReturnType<typeof parseSheet> | undefined;
+      const frames = Object.values(sheet?.clips ?? {}).flatMap((c) => Object.values(c.events ?? {}));
+      events[name] = eventsOf(type, metaOf(type.code), Object.keys(type.events ?? {}), frames);
       for (const [levelPath, level] of data) {
         if (!levelPath.startsWith("levels/")) continue;
         for (const object of (level as ReturnType<typeof parseLevel>).objects) {
           if (object.type !== name || (!object.code && !object.events)) continue;
           events[`${levelPath.slice("levels/".length, -".level.json".length)}/${object.id}`] = eventsOf(type,
-            [...metaOf(type.code), ...metaOf(object.code)], Object.keys({ ...type.events, ...object.events }));
+            [...metaOf(type.code), ...metaOf(object.code)], Object.keys({ ...type.events, ...object.events }), frames);
         }
       }
     }

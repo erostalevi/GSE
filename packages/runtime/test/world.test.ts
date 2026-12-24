@@ -195,3 +195,33 @@ test("files are checked, and importers name clips", () => {
   assert.deepEqual(parseLevel(JSON.parse(stringify(level()))), level());
   assert.ok(stringify(level()).includes(`\n        "${row(1)}"`), "one row per line");
 });
+
+test("animation frames send their event to the one object, once per time shown", async () => {
+  const counter = await script("shared/steps.gse", `export function count() { self.x += 1; }`);
+  const world = createWorld({
+    level: level([{ id: "lamp", type: "lamp", x: 10, y: 0 }, { id: "other", type: "plate", x: 60, y: 0 }]),
+    types: { ...types, lamp: parseObjectType({ format: 1, w: 8, h: 8, body: "none", sheet: "lamp", clip: "blink", events: { flash: [{ handler: "steps.count" }] } }) },
+    sheets: {
+      lamp: parseSheet({ format: 1, images: ["a.png"], frames: [{ i: 0, x: 0, y: 0, w: 8, h: 8 }], clips: { blink: { frames: [0, 0], fps: 30, mode: "loop", events: { 1: "flash" } } } }),
+    },
+    scripts: { "shared/steps": counter },
+  });
+  for (let i = 0; i < 12; i++) world.step();
+  // Two frames at 30 a second are four ticks, so three loops.
+  assert.equal(world.state.objects.find((o) => o.id === "lamp")!.x, 13);
+  assert.equal(world.state.objects.find((o) => o.id === "other")!.x, 60);
+});
+
+test("an action's on hit handler runs on what it hits", async () => {
+  const mark = await script("shared/mark.gse", `export function mark() { self.props.marked = true; }`);
+  const fighter = structuredClone(fighters.hero);
+  fighter.moves.jab!.onHit = [{ handler: "mark.mark" }];
+  const world = createWorld({ level: level(), types, fighters: { hero: parseFighter(fighter) }, players: 2, scripts: { "shared/mark": mark } });
+  for (let i = 0; i < 40; i++) world.step();
+  const [a, b] = world.state.objects;
+  b.x = a.x + 18;
+  world.step({ 0: { attack: true } });
+  for (let i = 0; i < 12; i++) world.step({ 0: {} });
+  assert.equal(b.props.marked, true);
+  assert.equal(a.props.marked, undefined);
+});

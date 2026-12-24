@@ -1,15 +1,19 @@
 /** The script editor: a file tree, open files as tabs, side by side panes, tunables and handlers. */
 import { indentWithTab } from "@codemirror/commands";
-import { javascript } from "@codemirror/lang-javascript";
+import { javascript, javascriptLanguage } from "@codemirror/lang-javascript";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { setDiagnostics } from "@codemirror/lint";
 import { EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { basicSetup } from "codemirror";
+import { scriptCompletion } from "./complete.ts";
 import type { App, View } from "./app.ts";
 import { api, ask, h, menu, section, toast } from "./core.ts";
 import { renameScript } from "./model.ts";
+
+const EVENTS = ["onLoad", "onStart", "onTick", "onDestroy", "onTouch", "onLeft", "onUse", "onHit", "onLand", "onBump",
+  "onJump", "onAttack", "onStrike", "onKnockout", "onWin", "onAnimationEnd", "onOutOfBounds"];
 
 const theme = [
   EditorView.theme({
@@ -92,6 +96,7 @@ function newState(path: string, doc: string) {
     doc,
     extensions: [
       basicSetup, javascript({ typescript: true }), theme,
+      javascriptLanguage.data.of({ autocomplete: scriptCompletion(EVENTS) }),
       keymap.of([indentWithTab, { key: "Mod-s", run: () => (save(path), true) }]),
       EditorView.updateListener.of((update) => {
         if (!update.docChanged || !update.transactions.some((t) => ["input", "delete", "undo", "redo", "move"].some((e) => t.isUserEvent(e)))) return;
