@@ -14,3 +14,5 @@ export * from "./media.ts";
 export * from "./save.ts";
 export * from "./sprites.ts";
 export * from "./tilemap.ts";
+export * from "./formats.ts";
+export * from "./world.ts";
