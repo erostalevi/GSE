@@ -56,11 +56,11 @@ gse studio my-game    # open a project
 ```
 
 The installer also adds "GSE Studio" to your applications (macOS) or Start menu (Windows).
-See [docs/STUDIO.md](docs/STUDIO.md).
+Edit together on the same network with "Invite". See [docs/STUDIO.md](docs/STUDIO.md).
 
 ## Samples
 
-[samples/](samples/) has a level maker (sprites, sound, saves, camera and mic) and three small multiplayer games: rock paper scissors, truco and a platform shooter.
+[samples/](samples/) has a level maker (sprites, sound, saves, camera and mic) three small multiplayer games (rock paper scissors, truco and a platform shooter), and a brawler made in Studio with in-game level building and online play.
 
 ## Commands
 

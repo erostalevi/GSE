@@ -37,6 +37,10 @@ flowchart LR
 | `packages/cli/src/commands/studio*.ts` | Start window, project templates, recent and trusted folders, windows |
 | `host/src/main.rs` | `--url-env`: the address and its token are passed in the environment |
 | `install.mjs` | "GSE Studio" in `~/Applications` (macOS) or the Start menu (Windows) |
+| `packages/studio/src/{collab,merge}.ts` | Invites, encrypted channel, held script changes, three way merge |
+| `packages/runtime/src/maker.ts` | Player built levels |
+| `packages/runtime/src/online.ts` | A Studio project's rules as a `@gse/net` game |
+| `samples/brawler/{shared,server}` | The brawler's files, online rules and game server |
 
 ## Screens
 
@@ -48,7 +52,7 @@ flowchart LR
 | Code | Folder tree with search (name or text), tabs, up to three side by side, tunables, handlers, problems, rename with references updated |
 | Play | The game in a frame: pause, step, 10 s rewind, boxes, tunable sliders, watched values |
 | Sprites | Image and XML atlas import, grid slicing, clips, frame order, anchor, hurt and hit boxes, onion skin |
-| Characters | Movement values, animations, actions with timing, combat values, sound and effect |
+| Characters | Movement values, animations, actions with timing, combat values, sound, effect, on hit handler, knockback preview at 0, 60 and 120% |
 | Sounds | Import, audition, name, volume and variation, particle presets |
 
 ## Several windows
@@ -61,7 +65,8 @@ change, so edits made in one (or in another editor) appear in the others.
 - The code editor never overwrites a file changed elsewhere without asking.
 - Live tuning from a slider only reaches the game in the same window; "Write to source"
   reaches every window through hot reload.
-- Two windows changing the same JSON file within a fraction of a second: the last wins.
+- A save says which version it started from, and the service merges it with anything saved
+  since. Changes to the same value or lines are refused (409) and the page asks what to keep.
 
 ## Decisions
 
@@ -78,8 +83,49 @@ change, so edits made in one (or in another editor) appear in the others.
 service's project overview returns them per object type and per placed object (`events`).
 
 Built in events are named `onLoad`, `onTouch`, `onHit` and so on (table in EDITOR_SPEC.md
-section 8). All are sent by the engine, including level scripts. Not yet: animation frame
-events, and moves' own `onHit`.
+section 8). All are sent by the engine, including level scripts.
+
+A sheet clip may name an event per frame position (Sprites screen). It goes only to the
+object showing that frame: its `@on("name")` functions and linked handlers. An action may
+link shared handlers that run on whatever it hits (`moves.<name>.onHit`).
+
+In Play, an error from a shared handler has "Turn this handler off", which removes its
+links from levels, objects and actions; undo restores them. The code editor completes
+`self.`, `level.`, the script functions, decorators and event names.
+
+## Live collaboration
+
+"Invite" creates a code for one guest, lasting up to 72 hours. The guest pastes it in the
+start window and edits the host's project through their own local Studio.
+
+```mermaid
+flowchart LR
+  guestui[Guest window] <--> guest[guest service] -->|AES-256-GCM per invite| listener[host listener] <--> files[host files]
+  listener -->|script changes| held[held until the host accepts] --> files
+```
+
+- The host listens on the network only while an invite exists, and only answers messages
+  sealed with that invite's key. Old or repeated messages are refused.
+- Guests read and write project files only. They cannot run, trust, tune, play or delete.
+  Script changes need the invite to allow code, and wait for the host to review them,
+  because scripts run on the host's computer. Data and asset changes apply at once.
+- Presence: who is on which screen, and their cursor on the level.
+- **Differs from the spec:** merging is done on save, not with Yjs, and it works on the
+  same network only; there is no relay.
+
+## In-game level building
+
+A game opts in with `maker: true` in `runGame`. Tab switches to building: left paints or
+places, right erases, L layer, Z undo, N reset, X export, I import. Only object types
+marked `placeable` ("Players: may place it" in Studio) can be added. A player's level
+holds tiles and positions, never code or event links, and is checked before use.
+
+## Online play
+
+`worldRules(id, files)` turns a project into a `@gse/net` realtime game: the server runs
+the same levels and scripts and is the only authority; clients send held buttons and draw
+the state they get back. See `samples/brawler/README.md`. There is no client prediction,
+and the whole world is sent, so hidden information cannot be kept from a client.
 
 ## Security (OWASP)
 
@@ -87,28 +133,40 @@ Covered by tests in `packages/studio/test`: loopback only; random token passed i
 fragment and exchanged for an HttpOnly, SameSite=Strict cookie; Host and Origin checks;
 only game data, scripts and assets are writable; links out of the project are refused;
 project code is installed and run only after it is trusted; 8 MB limit; JSON is parsed by
-the same checks the game uses.
+the same checks the game uses. For collaboration: a wrong key, a replayed message, script
+writes without permission and held changes are tested.
 
 Known gaps:
 
 - Once trusted, a project's code runs with the user's full permissions. There is no sandbox.
 - Trust is per folder and is not asked again when the folder's content changes.
 - The token is in the window process's environment, readable by processes of the same user.
-- No audit log of changes made through Studio.
+- No audit log of changes made through Studio, by the host or a guest.
+- An invite code is a bearer secret: whoever has it can join until it expires or is
+  revoked. Send it privately. There is no request rate limit on the collaboration listener.
+- Guests can read every project file Studio knows about, including all scripts.
 
 ## Tests
 
-- `npm test`: 77 pass (compiler, world, formats, Studio service and editor logic, project
-  templates, existing suites).
+- `npm test`: 90 pass (compiler, world, formats, player levels, online rules, Studio service,
+  collaboration, merging and editor logic, project templates, existing suites).
 - `cargo test` in `host/`: 15 pass.
 - `samples/brawler`: 3 tests, type check and build pass.
 - By hand in a browser: painting and undo, events and handler linking, typing through
   autosave, outside edits, rename, tunable saving, play, pause, play from here, image
-  import, start window. On macOS, two native windows were opened and both connected.
-- Not run: any of it on Windows, the installer's app entry, a gamepad, clicking inside the
-  native windows, CI for these commits.
+  import, start window, host and guest on one machine, in-game building, an online match
+  between two tabs with a real master and game server, completion, knockback preview,
+  turning off a failing handler.
+- On macOS: an install into a temporary folder, new projects from it built, and the
+  installed "GSE Studio" app opened its window and connected. Two native windows together
+  also connected.
 
-## Pending
+## Pending and not verified
 
-Live collaboration, in-game level building, online brawler, animation frame events, moves'
-own `onHit`, knockback preview, turning off a failing handler from the editor.
+- Nothing has been run on Windows.
+- No gamepad, no second computer for collaboration or online play (the macOS firewall may
+  ask for permission), no clicking inside the native windows.
+- CI has not run for commits that are not pushed.
+- There is no release tag, so no published window host: installing compiles it with Rust.
+- Studio does not create invites across the internet, and online play is for LAN or nearby
+  servers.
