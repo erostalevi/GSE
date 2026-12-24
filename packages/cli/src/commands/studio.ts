@@ -51,8 +51,12 @@ async function start(window: boolean) {
     return choice;
   }
   const opened = await openWindow(launcher.url, { width: 720, height: 480, resizable: false, fullscreen: false }, "GSE Studio");
+  // Do not leave the window behind if Studio is stopped while it is open.
+  const stop = () => void opened.child.kill();
+  process.once("exit", stop);
   const choice = await Promise.race([launcher.chosen, opened.closed.then(() => null)]);
-  opened.child.kill();
+  stop();
+  process.off("exit", stop);
   await launcher.close();
   return choice;
 }
