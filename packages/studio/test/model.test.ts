@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseLevel } from "@gse/runtime/formats";
-import { duplicateObject, fill, newLevel, paintRect, placeObject, readLayer, renameScript, uniqueName, writeLayer } from "../web/model.ts";
+import { duplicateObject, fill, newLevel, paintLine, paintRect, placeObject, readLayer, renameScript, uniqueName, writeLayer } from "../web/model.ts";
 
 test("painting stays inside the level and fill stops at other tiles", () => {
   const grid = readLayer(["0,0,0", "1,1,1", "0,0,0"]);
@@ -28,4 +28,10 @@ test("renaming a script keeps levels and handlers pointing at it", () => {
   assert.ok(renameScript(level, "shared/handlers", "shared/doors/all"));
   assert.ok(!renameScript(level, "shared/missing", "shared/x"));
   assert.deepEqual(level.objects[0], { code: "objects/gate", events: { onUse: [{ handler: "doors/all.open" }, { handler: "other.open" }] } });
+});
+
+test("a quick drag leaves no gaps", () => {
+  const grid = readLayer(["0,0,0,0", "0,0,0,0"]);
+  paintLine(grid, [0, 0], [3, 1], 2);
+  assert.ok([0, 1, 2, 3].every((x) => grid[0][x] === 2 || grid[1][x] === 2));
 });

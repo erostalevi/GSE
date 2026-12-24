@@ -84,3 +84,9 @@ export function renameScript(data: unknown, from: string, to: string): boolean {
   walk(data);
   return changed;
 }
+
+/** Paints every cell between two points, so a quick drag leaves no gaps. */
+export function paintLine(grid: number[][], [ax, ay]: Cell, [bx, by]: Cell, tile: number) {
+  const steps = Math.max(Math.abs(bx - ax), Math.abs(by - ay), 1);
+  for (let i = 0; i <= steps; i++) paint(grid, [Math.round(ax + ((bx - ax) * i) / steps), Math.round(ay + ((by - ay) * i) / steps)], tile);
+}

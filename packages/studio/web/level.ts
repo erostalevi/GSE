@@ -4,7 +4,7 @@ import { currentLevel, editLevel, levelPath, openScript, selectedObject, sheetOf
 import { api, askName, choose, field, h, image, item, menu, plus, section, toast } from "./core.ts";
 import { eventsPanel } from "./events.ts";
 import { setCursor, status as collab } from "./invite.ts";
-import { duplicateObject, fill, newLevel, paint, paintRect, placeObject, readLayer, writeLayer, type Cell } from "./model.ts";
+import { duplicateObject, fill, newLevel, paint, paintLine, paintRect, placeObject, readLayer, writeLayer, type Cell } from "./model.ts";
 
 const TOOLS = ["Select", "Brush", "Rectangle", "Fill", "Eraser", "Picker"] as const;
 const KEYS = ["V", "B", "R", "G", "E", "I"];
@@ -20,7 +20,7 @@ let grid = true;
 let clipboard: PlacedObject | null = null;
 let pointer: [number, number] = [0, 0];
 /** Changes of the gesture in progress, saved as one step on release. */
-let stroke: { grid: number[][]; from: Cell } | null = null;
+let stroke: { grid: number[][]; from: Cell; last: Cell } | null = null;
 let drag: { id: string; dx: number; dy: number; x: number; y: number; moved: boolean } | null = null;
 let panning: { x: number; y: number } | null = null;
 
@@ -248,7 +248,7 @@ canvas.addEventListener("pointerdown", (event) => {
       if (found) (tile = found), (tool = "Brush"), app.render();
       return;
     }
-    stroke = { grid: cells, from: cell };
+    stroke = { grid: cells, from: cell, last: cell };
     if (tool === "Fill") fill(stroke.grid, cell, tile);
     else if (tool !== "Rectangle") paint(stroke.grid, cell, tool === "Eraser" ? 0 : tile);
     return draw();
@@ -281,7 +281,10 @@ canvas.addEventListener("pointermove", (event) => {
     if (tool === "Rectangle") {
       stroke.grid = readLayer(level.layers[layer].rows);
       paintRect(stroke.grid, stroke.from, cell, tile);
-    } else paint(stroke.grid, cell, tool === "Eraser" ? 0 : tile);
+    } else {
+      paintLine(stroke.grid, stroke.last, cell, tool === "Eraser" ? 0 : tile);
+      stroke.last = cell;
+    }
   } else return;
   draw();
 });
@@ -426,6 +429,9 @@ function inspector(object: PlacedObject): Node[] {
     section("Events", null,
       events?.listens.filter((e) => e.handled).map((e) => h("div", { class: "mono" }, h("span", { class: "dot on" }), e.label)),
       h("button", { class: "outline", onClick: () => ((app.panel = "events"), app.render()) }, "Open events")),
+    section("Players", null, h("label", { class: "field" }, h("span", {}, "may place it"), h("input", {
+      type: "checkbox", checked: !!type?.placeable, onChange: () => void app.project.edit<ObjectType>(typePath(object.type), (t) => (t.placeable ? delete t.placeable : (t.placeable = true))),
+    }))),
     section("Script", null,
       object.code ? h("div", { class: "mono" }, `code/${object.code}.gse`) : h("div", { class: "dim" }, type?.code ? `type: code/${type.code}.gse` : "none"),
       h("button", { class: "outline", onClick: () => void addScript({ level: app.level, id: object.id }) }, object.code ? "Open script" : "Add script for this object"),

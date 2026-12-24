@@ -5,10 +5,12 @@
  */
 import { createAudio } from "./audio.ts";
 import { createCamera } from "./camera.ts";
-import { parseEffects, parseFighter, parseLevel, parseObjectType, parseRows, parseSheet, type Sheet } from "./formats.ts";
+import { exportFile, importFile } from "./files.ts";
+import { parseEffects, parseFighter, parseLevel, parseObjectType, parseRows, parseSheet, type Level, type Sheet } from "./formats.ts";
 import { createEffects } from "./fx.ts";
 import { createInput } from "./input.ts";
 import { createLoop } from "./loop.ts";
+import { applyPlayerLevel, toPlayerLevel, MAX_OBJECTS } from "./maker.ts";
 import { defaultStore } from "./save.ts";
 import { createScreen } from "./screen.ts";
 import { clipFrame, createWorld, TICKS, type Buttons, type Output, type ScriptModule, type WorldObject, type WorldState } from "./world.ts";
@@ -22,6 +24,8 @@ export interface GameFiles {
   start: string;
   view?: { width: number; height: number };
   players?: number;
+  /** Lets players build on the level with Tab. */
+  maker?: boolean;
   canvas?: HTMLCanvasElement;
   /** Pass `import.meta.hot` to keep the match while code is edited. */
   hot?: { on(event: string, run: () => void): void };
@@ -99,7 +103,21 @@ export async function runGame(files: GameFiles) {
 
   const store = defaultStore();
   const saved = ((await store.get(STASH).catch(() => null)) ?? {}) as Record<string, unknown>;
-  const make = () => createWorld({ level, types, fighters, sheets, scripts, players: files.players ?? 2, seed: 1 + Math.floor(Math.random() * 1e6), saved, onError: fail });
+  // The level being played: the author's, or the player's version of it.
+  let board: Level = level;
+  const tiles = sheets[level.tileset]?.frames.length ?? 0;
+  const madeKey = `gse:maker:${levelName}`;
+  if (files.maker) {
+    const made = await store.get(madeKey).catch(() => null);
+    if (made) {
+      try {
+        board = applyPlayerLevel(level, made, types, tiles);
+      } catch (error) {
+        fail(`your level could not be opened: ${(error as Error).message}`);
+      }
+    }
+  }
+  const make = () => createWorld({ level: board, types, fighters, sheets, scripts, players: files.players ?? 2, seed: 1 + Math.floor(Math.random() * 1e6), saved, onError: fail });
   let world = make();
 
   // Put a match back after a code change reloaded the page.
@@ -124,7 +142,7 @@ export async function runGame(files: GameFiles) {
     jump0: ["Space", "Pad0"], attack0: ["KeyF", "Mouse0", "Pad2"], dash0: ["KeyG", "ShiftLeft", "Pad1"], use0: ["KeyE", "Pad3"],
     left1: ["ArrowLeft"], right1: ["ArrowRight"], up1: ["ArrowUp"], down1: ["ArrowDown"],
     jump1: ["Slash"], attack1: ["Period"], dash1: ["Comma"], use1: ["ShiftRight"],
-    pause: ["KeyP"], step: ["KeyO"], back: ["BracketLeft"], forward: ["BracketRight"], boxes: ["KeyB"], restart: ["KeyR"], mute: ["KeyM"],
+    pause: ["KeyP"], step: ["KeyO"], build: ["Tab"], undo: ["KeyZ"], layer: ["KeyL"], reset: ["KeyN"], export: ["KeyX"], import: ["KeyI"], back: ["BracketLeft"], forward: ["BracketRight"], boxes: ["KeyB"], restart: ["KeyR"], mute: ["KeyM"],
   });
 
   let paused = false;
@@ -171,8 +189,147 @@ export async function runGame(files: GameFiles) {
     cursor = -1;
   }
 
+  // ---- building ----
+
+  let building = false;
+  let drawing: "paint" | "erase" | null = null;
+  let brush: { tile: number } | { type: string } = { tile: 1 };
+  let target = Math.max(0, board.layers.findIndex((l) => l.kind === "solid"));
+  let notice = "";
+  let last = { x: 0, y: 0 };
+  const made: Level[] = [];
+  const placeable = Object.keys(types).filter((name) => types[name].placeable);
+  const SLOT = 18;
+  const palette = [
+    ...Array.from({ length: Math.min(tiles, 40) }, (_, i) => ({ tile: i + 1 })),
+    ...placeable.map((type) => ({ type })),
+  ];
+  const slotAt = (x: number, y: number) => {
+    const perRow = Math.floor(view.width / SLOT);
+    const index = y >= 2 && y < 2 + Math.ceil(palette.length / perRow) * SLOT ? Math.floor((y - 2) / SLOT) * perRow + Math.floor(x / SLOT) : -1;
+    return { index, perRow };
+  };
+
+  const change = (next: Level) => {
+    board = next;
+    layers = drawLayers();
+    restart();
+    void store.set(madeKey, toPlayerLevel(board)).catch(() => (notice = "Not saved"));
+  };
+  const keep = () => {
+    made.push(board);
+    if (made.length > 50) made.shift();
+  };
+
+  function apply(x: number, y: number) {
+    const size = level.tileSize;
+    const column = Math.floor(x / size);
+    const row = Math.floor(y / size);
+    if (column < 0 || row < 0 || column >= level.width || row >= level.height) return;
+    const data = toPlayerLevel(board);
+    const under = data.objects.findIndex((o) => types[o.type] && x >= o.x && x < o.x + types[o.type].w && y >= o.y && y < o.y + types[o.type].h);
+    if (drawing === "erase" && under >= 0) {
+      // Only what players could put back may be removed.
+      if (!types[data.objects[under].type].placeable) return;
+      data.objects.splice(under, 1);
+    } else if (drawing === "paint" && "type" in brush) {
+      if (under >= 0 || data.objects.length >= MAX_OBJECTS) return;
+      const type = types[brush.type];
+      data.objects.push({ type: brush.type, x: column * size + (size - type.w) / 2, y: (row + 1) * size - type.h });
+    } else {
+      const name = level.layers[target].name;
+      const cells = data.layers[name][row].split(",");
+      const value = drawing === "paint" && "tile" in brush ? String(brush.tile) : "0";
+      if (cells[column] === value) return;
+      cells[column] = value;
+      data.layers[name][row] = cells.join(",");
+    }
+    change(applyPlayerLevel(level, data, types, tiles));
+  }
+
+  const point = (event: PointerEvent) => screen.toGame(event.clientX, event.clientY);
+  if (files.maker) {
+    canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+    canvas.addEventListener("pointerdown", (event) => {
+      if (!building) return;
+      const at = point(event);
+      const { index } = slotAt(at.x, at.y);
+      if (index >= 0) return void (brush = palette[index] ?? brush);
+      keep();
+      drawing = event.button === 2 ? "erase" : "paint";
+      last = camera.toWorld(at);
+      apply(last.x, last.y);
+    });
+    canvas.addEventListener("pointermove", (event) => {
+      // Objects are placed one click at a time.
+      if (!building || !drawing || (drawing === "paint" && "type" in brush)) return;
+      const world = camera.toWorld(point(event));
+      // Fill in what a quick drag skipped over.
+      const steps = Math.max(1, Math.ceil(Math.hypot(world.x - last.x, world.y - last.y) / (level.tileSize / 2)));
+      const from = last;
+      for (let i = 1; i <= steps; i++) apply(from.x + ((world.x - from.x) * i) / steps, from.y + ((world.y - from.y) * i) / steps);
+      last = world;
+    });
+    addEventListener("pointerup", () => (drawing = null));
+  }
+
+  function build(dt: number) {
+    const speed = 220 * dt;
+    const held = (a: "left" | "right" | "up" | "down") => Number(input.isDown(`${a}0`) || input.isDown(`${a}1`));
+    camera.lookAt({ x: camera.x + (held("right") - held("left")) * speed, y: camera.y + (held("down") - held("up")) * speed });
+    if (input.wasPressed("layer")) target = (target + 1) % level.layers.length;
+    if (input.wasPressed("undo") && made.length) change(made.pop()!);
+    if (input.wasPressed("reset")) (keep(), change(level));
+    if (input.wasPressed("export")) void exportFile(`${levelName}.level.json`, JSON.stringify(toPlayerLevel(board))).then((ok) => (notice = ok ? "Saved to a file" : ""));
+    if (input.wasPressed("import")) {
+      void importFile(["json"]).then((file) => {
+        if (!file) return;
+        if (file.text.length > 2_000_000) return void (notice = "That file is too large");
+        keep();
+        change(applyPlayerLevel(level, JSON.parse(file.text), types, tiles));
+        notice = `Opened ${file.name}`;
+      }).catch((error: Error) => (notice = error.message));
+    }
+  }
+
+  function drawPalette() {
+    const { context } = screen;
+    const { perRow } = slotAt(0, 0);
+    palette.forEach((item, i) => {
+      const x = (i % perRow) * SLOT;
+      const y = 2 + Math.floor(i / perRow) * SLOT;
+      context.fillStyle = "#000a";
+      context.fillRect(x, y, SLOT, SLOT);
+      const sheet = sheets["tile" in item ? level.tileset : (types[item.type].sheet ?? "")];
+      const frame = sheet?.frames["tile" in item ? item.tile - 1 : (sheet.clips[types[item.type].clip ?? "idle"]?.frames[0] ?? 0)];
+      const image = frame && images.get(sheet.images[frame.i]);
+      if (frame && image) context.drawImage(image, frame.x, frame.y, frame.w, frame.h, x + 1, y + 1, SLOT - 2, SLOT - 2);
+      if (("tile" in item && "tile" in brush && item.tile === brush.tile) || ("type" in item && "type" in brush && item.type === brush.type)) {
+        context.strokeStyle = "#5fd0c5";
+        context.lineWidth = 1;
+        context.strokeRect(x + 0.5, y + 0.5, SLOT - 1, SLOT - 1);
+      }
+    });
+    context.fillStyle = "#fff";
+    context.font = "8px monospace";
+    context.textAlign = "center";
+    context.fillText(`Building: ${level.layers[target].name} · left paint, right erase · L layer · Z undo · X save · I open · N reset · Tab play`, view.width / 2, view.height - 6, view.width - 4);
+    if (notice) context.fillText(notice, view.width / 2, view.height - 16);
+  }
+
   function update(dt: number) {
     input.poll();
+    if (files.maker && input.wasPressed("build")) {
+      building = !building;
+      drawing = null;
+      notice = "";
+      restart();
+    }
+    if (building) {
+      build(dt);
+      camera.update(dt);
+      return input.endUpdate();
+    }
     if (input.wasPressed("pause")) paused = !paused;
     if (input.wasPressed("boxes")) showBoxes = !showBoxes;
     if (input.wasPressed("mute")) audio.muted = !audio.muted;
@@ -224,8 +381,8 @@ export async function runGame(files: GameFiles) {
     context.restore();
   }
 
-  // Tiles do not move, so draw each layer once.
-  const layers = level.layers.map((layer) => {
+  // Tiles do not move, so draw each layer once, and again when a player changes them.
+  const drawLayers = () => board.layers.map((layer) => {
     const sheet = sheets[level.tileset];
     const picture = document.createElement("canvas");
     picture.width = size.width;
@@ -239,6 +396,7 @@ export async function runGame(files: GameFiles) {
     });
     return picture;
   });
+  let layers = drawLayers();
 
   function drawObject(object: WorldObject) {
     if (!object.visible) return;
@@ -281,6 +439,7 @@ export async function runGame(files: GameFiles) {
       }
     });
 
+    if (building) return drawPalette();
     context.font = "bold 14px monospace";
     context.textAlign = "center";
     const fighting = world.state.objects.filter((o) => o.fighter);
