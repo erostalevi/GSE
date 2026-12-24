@@ -120,7 +120,7 @@ Anyone who controls the GitHub account controls what these commands run. Protect
 **Updates**
 - A release is a git tag. `engine` in the manifest records the version a project uses.
 - The CLI checks for new tags at most once a day and keeps working offline.
-- Patch releases are applied automatically and reported. Minor and major releases are offered with `gse update`, since they may break a game.
+- Patch releases are offered when a command needs GSE and installed only after a yes; without a terminal nothing is installed. Minor and major releases are offered with `gse update`, since they may break a game.
 - Old versions stay installed, so older projects keep building.
 
 **Host binaries** are not stored in git. The installer downloads them from GitHub Releases and checks them against checksums committed in the tag.

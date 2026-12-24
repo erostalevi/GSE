@@ -27,7 +27,7 @@ async function delegate(dir: string): Promise<boolean> {
   if (process.env.GSE_DELEGATED || !existsSync(join(dir, MANIFEST))) return false;
   const manifest = (await readJson(join(dir, MANIFEST))) as { engine?: unknown };
   if (typeof manifest.engine !== "string") return false;
-  const entry = cliForEngine(manifest.engine);
+  const entry = await cliForEngine(manifest.engine);
   if (!entry) return false;
   const result = spawnSync(process.execPath, [entry, ...process.argv.slice(2)], {
     stdio: "inherit",

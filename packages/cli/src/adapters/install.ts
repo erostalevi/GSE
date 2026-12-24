@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { bestCompatible, compareVersions, latestVersion, parseVersion } from "../core/semver.ts";
 
@@ -74,18 +75,45 @@ export function installVersion(wanted: string): void {
 }
 
 /**
- * The CLI that should serve a project: the newest installed or released version with the
- * same major and minor as the manifest's `engine`. Returns null when that is this one.
+ * A new release runs its own build scripts here, so it is never installed without a yes.
+ * With nobody to ask (no terminal), the answer is no.
  */
-export function cliForEngine(engine: string): string | null {
-  const installed = installedVersions();
-  const released = releasedVersions();
-  let best = bestCompatible(engine, [...installed, ...released, version]);
-  if (best && best !== version && !installed.includes(best)) {
+export async function confirmInstall(wanted: string): Promise<boolean> {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    console.log(`GSE ${wanted} is available. Run "gse update" to install it.`);
+    return false;
+  }
+  const prompt = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await prompt.question(`GSE ${wanted} is available. Download, build and install it now? [y/N] `);
+    return /^y(es)?$/i.test(answer.trim());
+  } finally {
+    prompt.close();
+  }
+}
+
+/** What `cliForEngine` looks at and does; replaced in tests. */
+export const releases = { installed: installedVersions, released: releasedVersions, install: installVersion };
+
+/**
+ * The CLI that should serve a project: the newest version with the same major and minor as
+ * the manifest's `engine`. Installed ones are used as they are; a newer release is offered
+ * first. Returns null when the answer is this one.
+ */
+export async function cliForEngine(
+  engine: string,
+  approve: (version: string) => Promise<boolean> = confirmInstall,
+  source = releases,
+): Promise<string | null> {
+  const installed = source.installed();
+  let best = bestCompatible(engine, [...installed, version]);
+  const newest = bestCompatible(engine, [...installed, ...source.released(), version]);
+  if (newest && newest !== best && (await approve(newest))) {
     try {
-      installVersion(best);
-    } catch {
-      best = bestCompatible(engine, [...installed, version]);
+      source.install(newest);
+      best = newest;
+    } catch (error) {
+      console.error(`Could not install GSE ${newest}: ${(error as Error).message.split("\n")[0]}`);
     }
   }
   if (!best) {

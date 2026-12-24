@@ -120,9 +120,9 @@ flowchart LR
 
 ## Found, not fixed
 
-1. **Updates are not signed.** `gse dev` installs newer patch releases and runs their build
-   scripts; one compromised push would reach every user. Decide before the first release:
-   signed tags, or ask before installing.
+1. **Updates are not signed.** `gse dev`, `bundle` and `sync` now ask before installing a
+   newer patch release (and never install without a terminal), but nothing verifies who
+   published it. Add signed releases before the first public one.
 2. No lag compensation, and rooms live in memory (a server restart ends matches).
 3. `gse dev` can show a console error twice (Vite also forwards it).
 4. `scripts/set-version.mjs` rewrites `package.json` files in a different layout.
