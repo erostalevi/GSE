@@ -7,7 +7,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 const RELEASES = "https://github.com/erostalevi/GSE/releases/download";
 const home = process.env.GSE_HOME ?? join(homedir(), ".gse");
@@ -136,13 +136,51 @@ function addToPath(bin) {
   console.log(`Added gse to your PATH in ${profile}. Open a new terminal, or run:\n  ${line}`);
 }
 
+/** Adds "GSE Studio" to Applications (macOS) or the Start menu (Windows). */
+function addStudioApp(version) {
+  const entry = join(versions, version, "packages", "cli", "bin", "gse.js");
+  const node = process.execPath;
+  if (windows) {
+    const script = join(home, "bin", "gse-studio.vbs");
+    const quote = (value) => value.replaceAll('"', '""');
+    // Started through a script so no console window stays open.
+    writeFileSync(script, `CreateObject("WScript.Shell").Run """${quote(node)}"" ""${quote(entry)}"" studio", 0, False\r\n`);
+    const menu = join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "Microsoft", "Windows", "Start Menu", "Programs");
+    const result = spawnSync("powershell", ["-NoProfile", "-Command",
+      "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:GSE_LINK);$s.TargetPath=$env:GSE_SCRIPT;$s.Save()"],
+      { env: { ...process.env, GSE_LINK: join(menu, "GSE Studio.lnk"), GSE_SCRIPT: script } });
+    return result.status === 0;
+  }
+  if (process.platform !== "darwin") return false;
+  const app = join(process.env.GSE_APPS ?? join(homedir(), "Applications"), "GSE Studio.app", "Contents");
+  mkdirSync(join(app, "MacOS"), { recursive: true });
+  const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
+  // Apps started from Finder get a short PATH, and playing needs npm.
+  writeFileSync(join(app, "MacOS", "studio"), `#!/bin/sh\nPATH=${quote(dirname(node))}:$PATH exec ${quote(node)} ${quote(entry)} studio\n`);
+  chmodSync(join(app, "MacOS", "studio"), 0o755);
+  writeFileSync(join(app, "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>GSE Studio</string>
+<key>CFBundleIdentifier</key><string>cl.gse.studio.launcher</string>
+<key>CFBundleExecutable</key><string>studio</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>${version}</string>
+<key>LSUIElement</key><true/>
+</dict></plist>
+`);
+  return true;
+}
+
 const args = process.argv.slice(2);
 const option = args.indexOf("--version");
 try {
   const version = await install(option >= 0 ? args[option + 1] : undefined);
   const bin = writeLauncher();
   if (!args.includes("--no-path") && !process.env.GSE_NO_PATH) addToPath(bin);
-  console.log(`GSE ${version} is installed. Try: gse new my-game`);
+  const newest = readdirSync(versions).filter((v) => /^\d+\.\d+\.\d+$/.test(v)).sort(compare).at(-1);
+  if (!process.env.GSE_NO_APP && addStudioApp(newest)) console.log("Added GSE Studio to your applications.");
+  console.log(`GSE ${version} is installed. Try: gse new my-game, or gse studio`);
 } catch (error) {
   console.error(`gse install: ${error.message}`);
   process.exitCode = 1;

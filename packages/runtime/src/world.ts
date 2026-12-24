@@ -782,7 +782,11 @@ export function createWorld(options: WorldOptions) {
           for (const v of scripts[script]?.meta.variables ?? []) {
             if (!v.watch) continue;
             const at = slot(object, script, v);
-            rows.push({ object: object.id, label: v.watch, value: at === null ? object.data[script]?.[v.name] : state.shared[at] });
+            // Before the script first runs there is nothing stored, so show what it starts as.
+            const store = at === null ? object.data[script] : state.shared;
+            const key = at === null ? v.name : at;
+            const value = store && Object.hasOwn(store, key) ? store[key] : instanceOf(script)?.initial[v.name]?.();
+            rows.push({ object: object.id, label: v.watch, value });
           }
         }
       }

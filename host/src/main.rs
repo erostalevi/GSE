@@ -40,13 +40,19 @@ fn run() -> Result<(), String> {
             let config = pak.config.clone();
             app::run(config, app::Source::Pak(pak))
         }
-        ["--config", path, "--url", url] => {
-            let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read config: {e}"))?;
-            let config: config::HostConfig =
-                serde_json::from_str(&text).map_err(|e| format!("invalid config: {e}"))?;
-            config.validate()?;
-            app::run(config, app::Source::Url((*url).to_string()))
+        ["--config", path, "--url", url] => run_url(path, (*url).to_string()),
+        // For addresses that carry a secret: other users can read arguments, not the environment.
+        ["--config", path, "--url-env"] => {
+            run_url(path, std::env::var("GSE_HOST_URL").map_err(|_| "GSE_HOST_URL is not set")?)
         }
-        _ => Err("usage: gse-host --config <file> --url <url> | --pak <file> | icons <image> <dir> | --version".into()),
+        _ => Err("usage: gse-host --config <file> (--url <url> | --url-env) | --pak <file> | icons <image> <dir> | --version".into()),
     }
+}
+
+fn run_url(path: &str, url: String) -> Result<(), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read config: {e}"))?;
+    let config: config::HostConfig =
+        serde_json::from_str(&text).map_err(|e| format!("invalid config: {e}"))?;
+    config.validate()?;
+    app::run(config, app::Source::Url(url))
 }

@@ -114,8 +114,9 @@ async function main(): Promise<void> {
       });
     }
     case "studio": {
-      const folder = resolve(argument ?? dir);
-      if (!existsSync(join(folder, MANIFEST))) throw new Error(`${folder} is not a GSE project`);
+      // With no folder, a project here is opened; otherwise the start window.
+      const folder = argument ? resolve(argument) : existsSync(join(dir, MANIFEST)) ? dir : null;
+      if (folder && !existsSync(join(folder, MANIFEST))) throw new Error(`${folder} is not a GSE project`);
       // Loaded only here: the script compiler is large.
       const { studio } = await import("./commands/studio.ts");
       return studio(folder, !values["no-window"]);

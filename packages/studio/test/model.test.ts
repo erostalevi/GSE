@@ -1,0 +1,31 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { parseLevel } from "@gse/runtime/formats";
+import { duplicateObject, fill, newLevel, paintRect, placeObject, readLayer, renameScript, uniqueName, writeLayer } from "../web/model.ts";
+
+test("painting stays inside the level and fill stops at other tiles", () => {
+  const grid = readLayer(["0,0,0", "1,1,1", "0,0,0"]);
+  paintRect(grid, [2, 2], [-4, 2], 5);
+  fill(grid, [0, 0], 7);
+  fill(grid, [9, 9], 3);
+  assert.deepEqual(writeLayer(grid), ["7,7,7", "1,1,1", "5,5,5"]);
+});
+
+test("new objects and copies get their own names", () => {
+  const level = newLevel("tiles", 4, 4);
+  const first = placeObject(level, "crate", 10.4, 3);
+  placeObject(level, "crate", 20, 3);
+  const copy = duplicateObject(level, first.id, 16)!;
+  assert.deepEqual(level.objects.map((o) => o.id), ["crate-1", "crate-2", "crate-3"]);
+  assert.equal(copy.x, 26);
+  assert.equal(uniqueName("door-7", []), "door-1");
+  assert.deepEqual(parseLevel(level), level);
+});
+
+test("renaming a script keeps levels and handlers pointing at it", () => {
+  const level = { code: "levels/a", objects: [{ code: "objects/door", events: { onUse: [{ handler: "handlers.open" }, { handler: "other.open" }] } }] };
+  assert.ok(renameScript(level, "objects/door", "objects/gate"));
+  assert.ok(renameScript(level, "shared/handlers", "shared/doors/all"));
+  assert.ok(!renameScript(level, "shared/missing", "shared/x"));
+  assert.deepEqual(level.objects[0], { code: "objects/gate", events: { onUse: [{ handler: "doors/all.open" }, { handler: "other.open" }] } });
+});

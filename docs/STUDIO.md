@@ -4,9 +4,9 @@ Spec: [EDITOR_SPEC.md](EDITOR_SPEC.md). This records the implementation so far.
 
 ## Goal
 
-The base under the editor: `.gse` scripts, the game file formats, a simulation that can be
-paused and rewound, a sample fighter game, and the local service the editor page will use.
-**The editor's screens are not built yet**; they are being designed first.
+A standalone visual editor (`gse studio`) over ordinary project files: `.gse` scripts, the
+game file formats, a simulation that can be paused and rewound, and a local service that the
+editor page talks to.
 
 ## Flow
 
@@ -15,10 +15,11 @@ flowchart LR
   files[levels, objects, fighters, sheets, fx JSON] --> player[runtime: runGame]
   scripts[code/*.gse] --> compile[compile + Vite plugin] --> player
   player --> world[runtime: world, fixed steps]
-  ui[Studio page, not built] <-->|token, cookie| service[studio service] <--> files
+  ui[Studio windows] <-->|token, cookie, change events| service[studio service] <--> files
   service <--> scripts
   service -->|after trust| vite[game dev server] --> player
   cli[gse studio] --> service
+  cli --> start[start window: recent, new, open] --> service
 ```
 
 ## Changes
@@ -32,6 +33,35 @@ flowchart LR
 | `host` | `localFrames`: the Studio window may frame other ports on 127.0.0.1 |
 | `samples/brawler` | Two-player fighter made of Studio files, with Stomper art and its license |
 | `scripts/set-version.mjs` | Covers `compile` |
+| `packages/studio/web` | The editor page (plain TypeScript, CodeMirror, canvas), built into `ui/` |
+| `packages/cli/src/commands/studio*.ts` | Start window, project templates, recent and trusted folders, windows |
+| `host/src/main.rs` | `--url-env`: the address and its token are passed in the environment |
+| `install.mjs` | "GSE Studio" in `~/Applications` (macOS) or the Start menu (Windows) |
+
+## Screens
+
+| Screen | What it does |
+|---|---|
+| Start (720x480) | Recent projects, open a folder, create from Starter or Arena |
+| Level | Layers, brush/rectangle/fill/eraser/picker, objects, inspector, spawns, bounds, context menu with Play from here |
+| Events | What an object receives and sends; link shared functions with parameters |
+| Code | Folder tree with search (name or text), tabs, up to three side by side, tunables, handlers, problems, rename with references updated |
+| Play | The game in a frame: pause, step, 10 s rewind, boxes, tunable sliders, watched values |
+| Sprites | Image and XML atlas import, grid slicing, clips, frame order, anchor, hurt and hit boxes, onion skin |
+| Characters | Movement values, animations, actions with timing, combat values, sound and effect |
+| Sounds | Import, audition, name, volume and variation, particle presets |
+
+## Several windows
+
+"New window" (or Command/Ctrl-click a tab or file) opens another window on the same
+project. All windows are pages of one local service, which tells each of them when files
+change, so edits made in one (or in another editor) appear in the others.
+
+- Undo and redo are per window, and skip a step if the file has changed since.
+- The code editor never overwrites a file changed elsewhere without asking.
+- Live tuning from a slider only reaches the game in the same window; "Write to source"
+  reaches every window through hot reload.
+- Two windows changing the same JSON file within a fraction of a second: the last wins.
 
 ## Decisions
 
@@ -63,19 +93,22 @@ Known gaps:
 
 - Once trusted, a project's code runs with the user's full permissions. There is no sandbox.
 - Trust is per folder and is not asked again when the folder's content changes.
-- The token is visible in the window process's arguments to other processes of this user.
+- The token is in the window process's environment, readable by processes of the same user.
 - No audit log of changes made through Studio.
 
 ## Tests
 
-- `npm test`: 73 pass (compiler, world, formats, Studio service, existing suites).
+- `npm test`: 77 pass (compiler, world, formats, Studio service and editor logic, project
+  templates, existing suites).
 - `cargo test` in `host/`: 15 pass.
-- `samples/brawler`: 3 tests, type check and build pass; played in a browser (spring block,
-  pause, hit boxes, watched value). Hits and knockouts are covered by tests only.
-- Not run: the brawler in the native window or on Windows, a gamepad, CI for these commits.
+- `samples/brawler`: 3 tests, type check and build pass.
+- By hand in a browser: painting and undo, events and handler linking, typing through
+  autosave, outside edits, rename, tunable saving, play, pause, play from here, image
+  import, start window. On macOS, two native windows were opened and both connected.
+- Not run: any of it on Windows, the installer's app entry, a gamepad, clicking inside the
+  native windows, CI for these commits.
 
 ## Pending
 
-Editor screens (level, sprite and hitbox, events, code, play, sound board); creating and
-opening projects from Studio; installer app entry; collaboration; in-game level building;
-online brawler. `gse studio` serves no page until the screens exist.
+Live collaboration, in-game level building, online brawler, animation frame events, moves'
+own `onHit`, knockback preview, turning off a failing handler from the editor.

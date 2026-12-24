@@ -1,0 +1,136 @@
+import "@fontsource/inter/400.css";
+import "@fontsource/inter/600.css";
+import "@fontsource/inter/700.css";
+import "@fontsource/jetbrains-mono/400.css";
+import "@fontsource/space-grotesk/700.css";
+import "./style.css";
+import { TABS, type App, type View } from "./app.ts";
+import { charactersView, soundsView } from "./assets.ts";
+import { codeView } from "./code.ts";
+import { api, createProject, h, menu, signIn, toast } from "./core.ts";
+import { levelKey, levelView } from "./level.ts";
+import { playView, stopPlaying } from "./play.ts";
+import { spritesView } from "./sprites.ts";
+import { startView } from "./start.ts";
+
+const header = h("header");
+const left = h("aside");
+const right = h("aside", { class: "right" });
+let main = h("main");
+const footer = h("footer");
+
+const VIEWS: Record<App["tab"], (app: App) => View> = {
+  Level: levelView, Sprites: spritesView, Characters: charactersView, Sounds: soundsView, Code: codeView, Play: playView,
+};
+
+async function boot() {
+  await signIn();
+  const { launcher } = await (await fetch("/api/mode")).json() as { launcher: boolean };
+  if (launcher) return startView();
+
+  const project = createProject(() => schedule());
+  // A second window says which screen it is for.
+  const asked = new URLSearchParams(location.search);
+  const view = [...TABS, "Play"].find((t) => t === asked.get("view")) as App["tab"] | undefined;
+  const app: App = {
+    project, tab: view ?? "Level", level: "", selected: null, panel: "properties", script: asked.get("file"), line: null, playAt: null,
+    async popOut(screen, file) {
+      try {
+        await project.saving();
+        const { opened, address } = await api<{ opened: boolean; address: string }>("POST", "window", { view: screen, ...(file && { file }) });
+        if (!opened) window.open(address, "_blank", "width=1200,height=800");
+      } catch (error) {
+        toast((error as Error).message, true);
+      }
+    },
+    go(tab) {
+      if (tab !== "Play") stopPlaying();
+      app.tab = tab;
+      app.render();
+    },
+    render: () => schedule(),
+  };
+
+  let queued = false;
+  function schedule() {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => ((queued = false), render()));
+  }
+
+  let playMain: Node | null = null;
+  let shownTab = "";
+  function render() {
+    if (!project.overview) return;
+    document.title = `${app.tab} · ${project.overview.name} · GSE Studio`;
+    const view = VIEWS[app.tab](app);
+    const { overview } = project;
+    const errors = overview.problems.filter((p) => p.severity === "error").length;
+    header.replaceChildren(
+      h("span", { class: "logo" }, "GSE Studio"), h("strong", {}, overview.name),
+      h("nav", {}, TABS.map((tab) => h("button", {
+        "aria-pressed": String(app.tab === tab), title: "⌘-click to open in a new window",
+        onClick: (e: MouseEvent) => (e.metaKey || e.ctrlKey ? app.popOut(tab) : app.go(tab)),
+        onContextmenu: (e: MouseEvent) => (e.preventDefault(), menu(e.clientX, e.clientY, tab, [{ label: "Open in new window", run: () => app.popOut(tab) }])),
+      }, tab))),
+      h("button", { class: "outline", title: "Open this screen in another window", onClick: () => app.popOut(app.tab) }, "⧉ New window"),
+      h("span", { class: "grow" }),
+      h("button", { class: "icon", "aria-label": "Undo", title: "Undo", disabled: !project.canUndo, onClick: () => project.undo() }, "↶"),
+      h("button", { class: "icon", "aria-label": "Redo", title: "Redo", disabled: !project.canRedo, onClick: () => project.redo() }, "↷"),
+      h("button", { class: "outline", disabled: true, title: "Live collaboration is not built yet" }, "Invite"),
+      h("button", { class: "play", onClick: () => app.go("Play") }, "▶ Play"),
+    );
+    // Nodes that stay are left alone: taking them out would drop focus and scroll.
+    const same = (parent: Node, nodes: Node[]) => parent.childNodes.length === nodes.length && nodes.every((n, i) => parent.childNodes[i] === n);
+    const fields = () => [...document.querySelectorAll<HTMLElement>("aside input, aside select, main .page input, main .page select")];
+    const focused = fields().indexOf(document.activeElement as HTMLElement);
+    const keepScroll = [left.scrollTop, right.scrollTop, main.scrollTop];
+    if (!same(left, view.left ?? [])) left.replaceChildren(...(view.left ?? []));
+    if (!same(right, view.right ?? [])) right.replaceChildren(...(view.right ?? []));
+    // Re-inserting a frame would restart the game, so the play area is replaced only when it changes.
+    const content = view.main;
+    const running = app.tab === "Play" && (content as HTMLElement).classList.contains("play-view");
+    const kept = main.firstChild === content || (running && !!playMain && playMain.isConnected && playMain.firstChild === content.firstChild);
+    if (!kept) {
+      const next = h("main", { class: view.stage ? "stage" : "" }, content);
+      main.replaceWith(next);
+      main = next;
+      playMain = running ? content : null;
+    }
+    [left.scrollTop, right.scrollTop] = keepScroll;
+    if (shownTab === app.tab) main.scrollTop = keepScroll[2];
+    shownTab = app.tab;
+    if (focused >= 0 && document.activeElement === document.body) fields()[focused]?.focus();
+    footer.replaceChildren(
+      ...(view.status ?? []).map((s) => (typeof s === "string" ? h("span", {}, s) : s)), h("span", { class: "grow" }),
+      h("button", { class: errors ? "error" : "", title: overview.problems.map((p) => `${p.file}:${p.line} ${p.message}`).join("\n"), onClick: () => {
+        const first = overview.problems[0];
+        if (first?.file.endsWith(".gse")) (app.script = first.file), (app.line = first.line), app.go("Code");
+        else if (first) toast(`${first.file}: ${first.message}`, true);
+      } }, `${errors} errors`),
+      h("span", {}, "Saved"),
+    );
+  }
+
+  document.body.replaceChildren(header, h("div", { class: "body" }, left, main, right), footer);
+  addEventListener("keydown", (event) => {
+    const typing = (event.target as HTMLElement).closest("input, textarea, select, dialog, .cm-editor");
+    if (typing) return;
+    const command = event.metaKey || event.ctrlKey;
+    if (command && event.key.toLowerCase() === "z") return (event.preventDefault(), event.shiftKey ? project.redo() : project.undo());
+    if (app.tab === "Level") levelKey(event);
+  });
+
+  // Edits made in another editor show up here.
+  let reload: ReturnType<typeof setTimeout> | undefined;
+  new EventSource("/api/events").onmessage = () => {
+    clearTimeout(reload);
+    reload = setTimeout(() => void project.saving().then(() => project.load()), 300);
+  };
+  await project.load();
+}
+
+boot().catch((error: Error) => {
+  document.body.replaceChildren(h("div", { class: "center" }, h("h1", {}, "Studio could not start"), h("p", { class: "dim" }, error.message),
+    h("p", { class: "dim" }, "Close this window and run gse studio again.")));
+});

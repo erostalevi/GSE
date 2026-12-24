@@ -1,0 +1,256 @@
+/** Talking to the service, the open project with undo, and small page helpers. */
+import { stringify } from "@gse/runtime/formats";
+
+// ---- page helpers ----
+
+type Child = Node | string | number | null | undefined | false | Child[];
+export function h<K extends keyof HTMLElementTagNameMap>(
+  tag: K, attrs: Record<string, unknown> = {}, ...children: Child[]
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attrs)) {
+    if (value === undefined || value === false || value === null) continue;
+    if (name.startsWith("on")) node.addEventListener(name.slice(2).toLowerCase(), value as EventListener);
+    else if (name === "value") (node as HTMLInputElement).value = String(value);
+    else if (name === "checked") (node as HTMLInputElement).checked = true;
+    else node.setAttribute(name, value === true ? "" : String(value));
+  }
+  const add = (child: Child) => {
+    if (Array.isArray(child)) child.forEach(add);
+    else if (child !== null && child !== undefined && child !== false) node.append(child instanceof Node ? child : String(child));
+  };
+  children.forEach(add);
+  // A <select> only takes a value once its options exist.
+  if (tag === "select" && attrs.value !== undefined) (node as HTMLSelectElement).value = String(attrs.value);
+  return node;
+}
+
+export const section = (title: string, action: Child, ...children: Child[]) =>
+  h("section", {}, h("div", { class: "head" }, h("h2", {}, title), action), ...children);
+
+export const item = (label: Child, selected: boolean, onClick: () => void, note?: Child) =>
+  h("button", { class: "item", "aria-pressed": String(selected), onClick }, h("span", {}, label), note !== undefined && h("small", {}, note));
+
+export const plus = (label: string, onClick: () => void) => h("button", { class: "icon", title: label, "aria-label": label, onClick }, "+");
+
+export function field(label: string, value: unknown, onChange: (value: never) => void, extra: Record<string, unknown> = {}) {
+  const type = typeof value === "number" ? "number" : typeof value === "boolean" ? "checkbox" : "text";
+  const input = h("input", {
+    type, step: "any", ...extra, ...(type === "checkbox" ? { checked: value } : { value: value ?? "" }),
+    onChange: () => {
+      const next = type === "number" ? Number(input.value) : type === "checkbox" ? input.checked : input.value;
+      if (type !== "number" || (input.value !== "" && Number.isFinite(next))) onChange(next as never);
+    },
+  });
+  return h("label", { class: "field" }, h("span", {}, label), input);
+}
+
+export function choose(label: string, value: string, options: readonly string[], onChange: (value: string) => void) {
+  const select = h("select", { value, onChange: () => onChange(select.value) }, options.map((o) => h("option", { value: o }, o || "none")));
+  return h("label", { class: "field" }, h("span", {}, label), select);
+}
+
+export function toast(message: string, error = false) {
+  const node = h("div", { class: `toast${error ? " error" : ""}`, role: "status" }, message);
+  document.body.append(node);
+  setTimeout(() => node.remove(), 4000);
+}
+
+export interface Choice {
+  label: string;
+  note?: string;
+  key?: string;
+  danger?: boolean;
+  run: () => void;
+}
+
+export function menu(x: number, y: number, title: string | null, choices: Choice[]) {
+  document.querySelector(".menu")?.remove();
+  const close = () => {
+    node.remove();
+    removeEventListener("pointerdown", outside, true);
+    removeEventListener("keydown", escape, true);
+  };
+  const node = h("div", { class: "menu", role: "menu" },
+    title && h("div", { class: "title" }, title),
+    choices.map((c) => h("button", { role: "menuitem", class: c.danger ? "danger" : "", onClick: () => (close(), c.run()) },
+      h("span", {}, c.label), h("small", {}, c.note ?? c.key ?? ""))));
+  const outside = (event: Event) => !node.contains(event.target as Node) && close();
+  const escape = (event: KeyboardEvent) => event.key === "Escape" && close();
+  document.body.append(node);
+  node.style.left = `${Math.min(x, innerWidth - node.offsetWidth - 8)}px`;
+  node.style.top = `${Math.min(y, innerHeight - node.offsetHeight - 8)}px`;
+  setTimeout(() => (addEventListener("pointerdown", outside, true), addEventListener("keydown", escape, true)));
+}
+
+/** A small question in the page; resolves null when cancelled. */
+export function ask(title: string, initial = "", ok = "OK"): Promise<string | null> {
+  return new Promise((resolve) => {
+    const input = h("input", { value: initial });
+    const dialog = h("dialog", { onClose: () => (dialog.remove(), resolve(dialog.returnValue === "ok" ? input.value.trim() : null)) },
+      h("form", { method: "dialog" }, h("h3", {}, title), input,
+        h("div", { class: "row" }, h("button", { value: "ok", class: "primary" }, ok), h("button", { value: "cancel", formnovalidate: true }, "Cancel"))));
+    document.body.append(dialog);
+    dialog.showModal();
+    input.select();
+  });
+}
+
+export const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+export async function askName(title: string, initial = "") {
+  const name = await ask(title, initial, "Create");
+  if (name === null) return null;
+  if (NAME.test(name)) return name;
+  toast("Use letters, numbers, - and _", true);
+  return null;
+}
+
+// ---- service ----
+
+export async function api<T = unknown>(method: string, route: string, body?: unknown): Promise<T> {
+  const raw = body instanceof Blob || typeof body === "string";
+  const response = await fetch(`/api/${route}`, { method, ...(body !== undefined && { body: raw ? body : JSON.stringify(body) }) });
+  if (!response.ok) {
+    const problem = (await response.json().catch(() => ({}))) as { error?: string };
+    throw Object.assign(new Error(problem.error ?? `request failed (${response.status})`), { status: response.status });
+  }
+  return (response.headers.get("Content-Type")?.includes("json") ? response.json() : response.text()) as Promise<T>;
+}
+
+/** Trades the token in the address for a cookie, then forgets it. */
+export async function signIn(): Promise<void> {
+  const token = new URLSearchParams(location.hash.slice(1)).get("token");
+  if (!token) return;
+  await fetch("/api/session", { method: "POST", headers: { "X-GSE-Token": token } });
+  history.replaceState(null, "", location.pathname);
+}
+
+export const fileUrl = (path: string) => `/api/file?path=${encodeURIComponent(path)}`;
+
+// ---- the open project ----
+
+export interface Overview {
+  name: string;
+  trusted: boolean;
+  files: string[];
+  scripts: Record<string, import("@gse/compile").ScriptMeta>;
+  problems: import("@gse/compile").Problem[];
+  events: Record<string, ReturnType<typeof import("../src/project.ts").eventsOf>>;
+}
+
+interface Change {
+  path: string;
+  before: string | null;
+  after: string | null;
+}
+
+export function createProject(onChange: () => void) {
+  let overview: Overview;
+  const text = new Map<string, string>();
+  const parsed = new Map<string, unknown>();
+  const undone: Change[] = [];
+  const done: Change[] = [];
+  let writing = Promise.resolve();
+
+  async function load() {
+    overview = await api<Overview>("GET", "project");
+    const wanted = overview.files.filter((f) => f.endsWith(".json") || f.endsWith(".gse"));
+    const contents = await Promise.all(wanted.map(async (path) => {
+      const response = await fetch(fileUrl(path));
+      return [path, await response.text()] as const;
+    }));
+    text.clear();
+    parsed.clear();
+    for (const [path, value] of contents) text.set(path, value);
+    onChange();
+  }
+
+  function put(path: string, value: string | null) {
+    if (value === null) text.delete(path);
+    else text.set(path, value);
+    parsed.delete(path);
+    onChange();
+    // Saves happen in order, then problems and events are read again.
+    writing = writing.then(async () => {
+      await api(value === null ? "DELETE" : "PUT", `file?path=${encodeURIComponent(path)}`, value ?? undefined);
+      overview = await api<Overview>("GET", "project");
+      onChange();
+    }).catch((error: Error) => toast(error.message, true));
+    return writing;
+  }
+
+  function write(path: string, value: string | null) {
+    const before = text.get(path) ?? null;
+    if (before === value) return writing;
+    done.push({ path, before, after: value });
+    if (done.length > 200) done.shift();
+    undone.length = 0;
+    return put(path, value);
+  }
+
+  /** Undo and redo never overwrite what another window or editor has since written. */
+  function step(from: Change[], to: Change[], expected: "before" | "after", target: "before" | "after") {
+    const change = from.pop();
+    if (!change) return;
+    if ((text.get(change.path) ?? null) !== change[expected]) {
+      toast(`${change.path} was changed somewhere else, so that step was skipped`, true);
+      return onChange();
+    }
+    to.push(change);
+    void put(change.path, change[target]);
+  }
+
+  return {
+    load,
+    get overview() { return overview; },
+    text: (path: string) => text.get(path),
+    /** The parsed copy of a JSON file. Change it only through `edit`. */
+    data<T>(path: string): T | undefined {
+      if (!parsed.has(path)) {
+        const source = text.get(path);
+        if (source === undefined) return undefined;
+        try {
+          parsed.set(path, JSON.parse(source));
+        } catch {
+          return undefined;
+        }
+      }
+      return parsed.get(path) as T;
+    },
+    /** Names of the files in a folder, e.g. list("levels", ".level.json"). */
+    list: (folder: string, suffix: string) =>
+      [...text.keys()].filter((p) => p.startsWith(`${folder}/`) && p.endsWith(suffix)).map((p) => p.slice(folder.length + 1, -suffix.length)).sort(),
+    edit<T>(path: string, change: (value: T) => void) {
+      const value = structuredClone(this.data<T>(path));
+      if (value === undefined) return writing;
+      change(value);
+      return write(path, stringify(value) + "\n");
+    },
+    create: (path: string, value: unknown) => write(path, typeof value === "string" ? value : stringify(value) + "\n"),
+    write,
+    async upload(path: string, file: Blob) {
+      await api("PUT", `file?path=${encodeURIComponent(path)}`, file);
+      await load();
+    },
+    undo: () => step(done, undone, "after", "before"),
+    redo: () => step(undone, done, "before", "after"),
+    get canUndo() { return done.length > 0; },
+    get canRedo() { return undone.length > 0; },
+    saving: () => writing,
+  };
+}
+
+export type Project = ReturnType<typeof createProject>;
+
+const images = new Map<string, HTMLImageElement>();
+/** A project image, loading on first use; `ready` is called when it arrives. */
+export function image(path: string, ready: () => void): HTMLImageElement {
+  let found = images.get(path);
+  if (!found) {
+    found = new Image();
+    found.onload = ready;
+    found.src = fileUrl(path);
+    images.set(path, found);
+  }
+  return found;
+}

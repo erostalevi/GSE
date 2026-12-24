@@ -46,6 +46,18 @@ gse bundle
 
 The app lands in `release/`. Each system's app is best built on that system.
 
+## GSE Studio
+
+A visual editor for levels, sprites, characters, sounds and code.
+
+```sh
+gse studio            # start window: open or create a project
+gse studio my-game    # open a project
+```
+
+The installer also adds "GSE Studio" to your applications (macOS) or Start menu (Windows).
+See [docs/STUDIO.md](docs/STUDIO.md).
+
 ## Samples
 
 [samples/](samples/) has a level maker (sprites, sound, saves, camera and mic) and three small multiplayer games: rock paper scissors, truco and a platform shooter.

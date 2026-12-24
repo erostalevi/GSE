@@ -1,25 +1,14 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { startStudio, type Game } from "@gse/studio";
+import { startLauncher, startStudio, type Game } from "@gse/studio";
 import { gseHome, hostBinary, root, version } from "../adapters/install.ts";
 import { packageManager, syncPackages } from "../adapters/project.ts";
 import { runPm, stopTree, waitForPort } from "../adapters/process.ts";
 import type { HostConfig } from "../core/hostConfig.ts";
-
-const trustFile = join(gseHome, "trusted.json");
-
-/** Folders whose code the user agreed to run. */
-async function trustedFolders(): Promise<string[]> {
-  try {
-    const list = JSON.parse(await readFile(trustFile, "utf8")) as unknown;
-    return Array.isArray(list) ? list.filter((v) => typeof v === "string") : [];
-  } catch {
-    return [];
-  }
-}
+import { checkProject, createProject, isTrusted, projectsHome, recent, remember, TEMPLATES, trust } from "./studioProjects.ts";
 
 const freePort = () =>
   new Promise<number>((resolve, reject) => {
@@ -29,19 +18,62 @@ const freePort = () =>
     });
   });
 
-export async function studio(dir: string, openWindow: boolean): Promise<void> {
+const ui = join(root, "packages", "studio", "ui");
+
+let windows = 0;
+
+/** Opens a Studio window; the returned promise ends when the user closes it. */
+async function openWindow(url: string, view: HostConfig["view"], title: string) {
+  const config: HostConfig = {
+    appId: "cl.gse.studio", title, version, view,
+    capabilities: ["clipboard", "storage"], devtools: true, localFrames: true,
+  };
+  const configPath = join(gseHome, `studio-${++windows}.json`);
+  await mkdir(gseHome, { recursive: true });
+  await writeFile(configPath, JSON.stringify(config));
+  const child = spawn(hostBinary(), ["--config", configPath, "--url-env"], {
+    stdio: "inherit",
+    env: { ...process.env, GSE_HOST_URL: url },
+  });
+  return { child, closed: new Promise<void>((resolve) => child.once("exit", () => resolve())) };
+}
+
+/** The start window. Returns the folder to edit, or null when it was closed. */
+async function start(window: boolean): Promise<string | null> {
+  const launcher = await startLauncher({
+    ui, home: projectsHome, templates: TEMPLATES, recent, check: checkProject,
+    create: (name, template) => createProject(name, template),
+  });
+  if (!window) {
+    console.log(`GSE Studio: ${launcher.url}`);
+    const folder = await launcher.chosen;
+    await launcher.close();
+    return folder;
+  }
+  const opened = await openWindow(launcher.url, { width: 720, height: 480, resizable: false, fullscreen: false }, "GSE Studio");
+  const folder = await Promise.race([launcher.chosen, opened.closed.then(() => null)]);
+  opened.child.kill();
+  await launcher.close();
+  return folder;
+}
+
+export async function studio(dir: string | null, window: boolean): Promise<void> {
   const children: ChildProcess[] = [];
   process.once("exit", () => children.forEach(stopTree));
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, () => process.exit(0));
 
+  const folder = dir ?? (await start(window));
+  if (!folder) process.exit(0);
+  await remember(folder);
+
   // Installing and serving run the project's code, so this waits until Play.
-  async function play(folder: string): Promise<Game> {
-    const changed = await syncPackages(folder);
-    const vite = join(folder, "node_modules", "vite", "bin", "vite.js");
-    if (changed.length || !existsSync(vite)) runPm(await packageManager(folder), ["install"], folder);
+  async function play(project: string): Promise<Game> {
+    const changed = await syncPackages(project);
+    const vite = join(project, "node_modules", "vite", "bin", "vite.js");
+    if (changed.length || !existsSync(vite)) runPm(await packageManager(project), ["install"], project);
     const port = await freePort();
     const child = spawn(process.execPath, [vite, "--port", String(port), "--strictPort", "--host", "127.0.0.1"], {
-      cwd: folder,
+      cwd: project,
       stdio: "inherit",
       detached: process.platform !== "win32",
     });
@@ -50,37 +82,28 @@ export async function studio(dir: string, openWindow: boolean): Promise<void> {
     return { url: `http://127.0.0.1:${port}/`, stop: () => stopTree(child) };
   }
 
+  const view = { width: 1440, height: 900, minWidth: 1100, minHeight: 650, resizable: true, fullscreen: false };
+  // Studio stops when its last window closes.
+  let open = 0;
+  let allClosed: () => void;
+  const closed = new Promise<void>((resolve) => (allClosed = resolve));
+  const show = async (url: string, title: string, size: HostConfig["view"]) => {
+    open++;
+    const opened = await openWindow(url, size, title);
+    children.push(opened.child);
+    void opened.closed.then(() => --open === 0 && allClosed());
+  };
   const server = await startStudio({
-    root: dir,
-    ui: join(root, "packages", "studio", "ui"),
-    play,
-    trusted: async (folder) => (await trustedFolders()).includes(await realpath(folder)),
-    async trust(folder) {
-      const list = new Set([...(await trustedFolders()), await realpath(folder)]);
-      await mkdir(gseHome, { recursive: true });
-      await writeFile(trustFile, JSON.stringify([...list], null, 2));
-    },
+    root: folder, ui, play, trusted: isTrusted, trust,
+    openWindow: window ? (url, title) => void show(url, title, { ...view, width: 1100, height: 760, minWidth: 700, minHeight: 500 }) : undefined,
   });
-
-  if (!openWindow) {
+  if (!window) {
     // The address holds the session token: it is only printed when asked for.
     console.log(`GSE Studio: ${server.url}`);
     return;
   }
-  const config: HostConfig = {
-    appId: "cl.gse.studio",
-    title: "GSE Studio",
-    version,
-    view: { width: 1280, height: 800, minWidth: 900, minHeight: 600, resizable: true, fullscreen: false },
-    capabilities: ["clipboard", "storage"],
-    devtools: true,
-    localFrames: true,
-  };
-  const configPath = join(gseHome, "studio.json");
-  await mkdir(gseHome, { recursive: true });
-  await writeFile(configPath, JSON.stringify(config));
-  const window = spawn(hostBinary(), ["--config", configPath, "--url", server.url], { stdio: "inherit" });
-  await new Promise((resolve) => window.once("exit", resolve));
+  await show(server.url, "GSE Studio", view);
+  await closed;
   await server.close();
   process.exit(0);
 }
