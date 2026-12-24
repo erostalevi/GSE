@@ -38,7 +38,7 @@ cd my-game
 gse dev
 ```
 
-`gse dev` opens the game in its own window and reloads it as you edit. When it is ready:
+`gse dev` opens the game in its own window and reloads it as you edit. Game errors appear in the terminal, Cmd/Ctrl+R reloads, and the game server restarts when `shared/` or `server/` change. When it is ready:
 
 ```bash
 gse bundle
@@ -48,7 +48,7 @@ The app lands in `release/`. Each system's app is best built on that system.
 
 ## Samples
 
-[samples/](samples/) has three small multiplayer games: rock paper scissors, truco and a platform shooter.
+[samples/](samples/) has a level maker (sprites, sound, saves, camera and mic) and three small multiplayer games: rock paper scissors, truco and a platform shooter.
 
 ## Commands
 
@@ -81,11 +81,22 @@ Every project has a `manifest.gse.json`:
 }
 ```
 
-`port` is used only in development. Anything not listed in `capabilities` is denied: `camera`, `microphone`, `network`, `gamepad`, `clipboard`, `storage`, `fullscreen`. With `network`, list the allowed origins in `app.network`.
+`port` is used only in development. Anything not listed in `capabilities` is denied: `camera`, `microphone`, `network`, `gamepad`, `clipboard`, `storage`, `fullscreen`, `files` (open and save dialogs). With `network`, list the allowed origins in `app.network`.
 
 ## Libraries
 
-**`@gse/runtime`**: `Vector2`/`Vector3` and math, easing, curves and sprite animation, a fixed-step loop with FPS cap, keyboard, mouse and gamepad actions, asset loading, screen scaling and render resolution, Canvas2D sprites and camera, and native window, storage and clipboard calls.
+**`@gse/runtime`**: `Vector2`/`Vector3` and math, easing, curves and sprite animation, a fixed-step loop with FPS cap, keyboard, mouse and gamepad actions, asset loading, screen scaling and render resolution, Canvas2D sprites, and native window, storage and clipboard calls.
+
+| Module | For |
+|---|---|
+| `createAudio` | sound effects and looping music, volume groups, pitch and pan |
+| `parseAseprite`, `gridFrames`, `createAnimator` | sprite sheets, named clips (loop, once, pingpong), frame events |
+| `createCamera` | follow, level bounds, zoom, shake, framing several players |
+| `createEffects` | particles, floating numbers, flashes |
+| `createTilemap`, `moveAndCollide`, `parseTilemap` | tile levels, collision, compact level files |
+| `createSaves` | save slots, versions and migrations, autosave |
+| `openCamera`, `openMicrophone` | webcam pictures and loudness |
+| `exportFile`, `importFile` | files the player picks, e.g. to share levels |
 
 VSync cannot be turned off: system webviews do not offer it.
 
@@ -104,7 +115,8 @@ client <-->  game server: inputs up, state down
 ```
 
 - Rules live in `shared/`, used by both client and server.
-- Friends join with a room code.
+- Friends join with a room code, or `quickMatch` pairs players in public rooms.
+- Rules can `emit` events (a hit, a jump) so clients play sounds and effects.
 - `realtime` games get prediction and smoothing; `turn` games send only changes.
 
 To play over the internet you host two things:

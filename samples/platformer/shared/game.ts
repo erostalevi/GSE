@@ -2,7 +2,7 @@
  * Platform shooter. `applyInput` moves your own player, so the client can predict it:
  * it must depend only on the state, the input and dt. `tick` runs bullets and respawns.
  */
-import { defineGame } from "@gse/net";
+import { defineGame, type GameContext } from "@gse/net";
 import { overlaps, SOLIDS, SPAWNS, touchesSolid, type Box } from "./level.ts";
 
 export const KEY = { left: 1, right: 2, up: 4, down: 8, dash: 16, fire: 32 } as const;
@@ -102,7 +102,7 @@ function spawn(state: State, p: Player) {
   });
 }
 
-function steer(state: State, id: string, { keys, aim }: Input, dt: number) {
+function steer(state: State, id: string, { keys, aim }: Input, dt: number, context?: GameContext) {
   const p = state.players[id];
   if (!p) return;
   const pressed = keys & ~p.keys;
@@ -110,6 +110,8 @@ function steer(state: State, id: string, { keys, aim }: Input, dt: number) {
   p.keys = keys;
   p.aim = aim;
   if (p.dead > 0) return;
+  // Sounds and effects on the clients; the rules never depend on them.
+  const happened = (name: string) => context?.emit(name, { x: p.x + PLAYER.w / 2, y: p.y + PLAYER.h / 2, id });
 
   const direction = (keys & KEY.right ? 1 : 0) - (keys & KEY.left ? 1 : 0);
   p.facing = Math.cos(aim) >= 0 ? 1 : -1;
@@ -121,6 +123,7 @@ function steer(state: State, id: string, { keys, aim }: Input, dt: number) {
 
   if (keys & KEY.fire && p.fireCooldown === 0) {
     p.fireCooldown = FIRE_COOLDOWN;
+    happened("shoot");
     state.bullets[`${id}-${p.shots++}`] = {
       x: p.x + PLAYER.w / 2, y: p.y + PLAYER.h / 2,
       vx: Math.cos(aim) * BULLET.speed, vy: Math.sin(aim) * BULLET.speed,
@@ -136,6 +139,7 @@ function steer(state: State, id: string, { keys, aim }: Input, dt: number) {
     p.vx = (dx / length) * DASH.speed;
     p.vy = (dy / length) * DASH.speed;
     p.dash = DASH.time;
+    happened("dash");
     p.dashCooldown = DASH.cooldown;
     if (!p.ground) p.airDash = false;
     p.buffer = 0;
@@ -160,16 +164,19 @@ function steer(state: State, id: string, { keys, aim }: Input, dt: number) {
       if (p.coyote > 0) {
         p.vy = -JUMP;
         p.buffer = p.coyote = 0;
+        happened("jump");
       } else if (p.wall !== 0) {
         p.vx = -p.wall * WALL_JUMP.x;
         p.vy = -WALL_JUMP.y;
         p.lock = WALL_JUMP.lock;
         p.airDash = p.airJump = true;
         p.buffer = 0;
+        happened("jump");
       } else if (p.airJump && pressed & KEY.up) {
         p.vy = -DOUBLE_JUMP;
         p.airJump = false;
         p.buffer = 0;
+        happened("jump");
       }
     }
     // A short tap gives a short hop.
@@ -186,7 +193,7 @@ function steer(state: State, id: string, { keys, aim }: Input, dt: number) {
   if (p.ground) p.airJump = p.airDash = true;
 }
 
-function advanceBullets(state: State, dt: number) {
+function advanceBullets(state: State, dt: number, context?: GameContext) {
   for (const [key, bullet] of Object.entries(state.bullets)) {
     bullet.life -= dt;
     const steps = Math.ceil((BULLET.speed * dt) / 4);
@@ -200,6 +207,8 @@ function advanceBullets(state: State, dt: number) {
         if (bullet.life <= 0 || id === bullet.owner || target.dead > 0 || target.dash > 0) continue;
         if (!overlaps(shape, body(target))) continue;
         bullet.life = 0;
+        const at = { x: target.x + PLAYER.w / 2, y: target.y + PLAYER.h / 2, id };
+        context?.emit(target.health > 1 ? "hit" : "die", at);
         if (--target.health > 0) continue;
         const shooter = state.players[bullet.owner];
         if (shooter) shooter.score++;
@@ -214,7 +223,7 @@ function advanceBullets(state: State, dt: number) {
 
 export const game = defineGame<State, Input>({
   id: "platformer",
-  version: "1",
+  version: "2",
   mode: "realtime",
   tickRate: 60,
   maxPlayers: 8,
@@ -237,12 +246,12 @@ export const game = defineGame<State, Input>({
     return Number.isFinite(input.aim) ? { keys: input.keys!, aim: input.aim! } : null;
   },
   applyInput: steer,
-  tick(state, dt) {
+  tick(state, dt, context) {
     for (const player of Object.values(state.players)) {
       if (player.dead === 0) continue;
       player.dead = down(player.dead - dt);
       if (player.dead === 0) player.health = PLAYER.health;
     }
-    advanceBullets(state, dt);
+    advanceBullets(state, dt, context);
   },
 });

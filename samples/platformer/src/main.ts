@@ -1,4 +1,15 @@
-import { clipboard, createInput, createLoop, createScreen, isNative, nativeConfig } from "@gse/runtime";
+import {
+  clipboard, createAnimator, createAudio, createCamera, createEffects, createInput, createLoop, createScreen,
+  isNative, loadAssets, nativeConfig, parseAseprite,
+} from "@gse/runtime";
+import heroData from "./assets/hero.json";
+import heroUrl from "./assets/hero.png";
+import dash from "./assets/dash.wav";
+import die from "./assets/die.wav";
+import hit from "./assets/hit.wav";
+import jump from "./assets/jump.wav";
+import music from "./assets/music.wav";
+import shoot from "./assets/shoot.wav";
 import { createNetClient, createRegionMenu, NetError, type Room } from "@gse/net";
 import { game, KEY, PLAYER, type Input, type State } from "../shared/game.ts";
 import { HEIGHT, SOLIDS, WIDTH } from "../shared/level.ts";
@@ -10,7 +21,7 @@ const NAMES = ["Yellow", "Blue", "Red", "Green", "Purple", "Orange", "White", "L
 
 const config = nativeConfig()?.multiplayer;
 const client = createNetClient({ game, master: config?.master ?? "http://127.0.0.1:20090" });
-const screen = createScreen(element<HTMLCanvasElement>("game"), { width: WIDTH, height: HEIGHT });
+const screen = createScreen(element<HTMLCanvasElement>("game"), { width: WIDTH, height: HEIGHT, pixelArt: true });
 const input = createInput({
   left: ["KeyA", "ArrowLeft", "PadLeft"],
   right: ["KeyD", "ArrowRight", "PadRight"],
@@ -18,10 +29,42 @@ const input = createInput({
   down: ["KeyS", "ArrowDown", "PadDown"],
   dash: ["ShiftLeft", "ShiftRight", "Mouse2", "Pad1"],
   fire: ["Mouse0", "Pad7"],
+  mute: ["KeyM"],
 });
 addEventListener("contextmenu", (event) => event.preventDefault());
 
 let room: Room<State, Input> | null = null;
+
+const assets = await loadAssets({ hero: heroUrl });
+const audio = createAudio();
+await audio.load({ dash, die, hit, jump, music, shoot });
+audio.setVolume("music", 0.3);
+const effects = createEffects();
+const camera = createCamera({ width: WIDTH, height: HEIGHT });
+const atlas = parseAseprite(heroData);
+const animators = new Map<string, { animator: ReturnType<typeof createAnimator<string>>; hurt: number }>();
+const animated = (id: string) => {
+  let found = animators.get(id);
+  if (!found) animators.set(id, (found = { animator: createAnimator(atlas, "idle"), hurt: 0 }));
+  return found;
+};
+
+function react(name: string, { x, y, id }: { x: number; y: number; id: string }) {
+  // Heard from where it happened.
+  audio.play(name, { pan: (x / WIDTH) * 1.6 - 0.8, vary: 0.08, volume: name === "shoot" ? 0.5 : 0.8 });
+  if (name === "jump") effects.burst(x, y + PLAYER.h / 2, { color: "#e9ecef", count: 5, gravity: 300 });
+  if (name === "dash") effects.burst(x, y, { color: "#8ecae6", count: 10 });
+  if (name === "hit") {
+    animated(id).hurt = 0.2;
+    effects.burst(x, y, { color: "#ef476f", count: 8, gravity: 300 });
+    effects.text(x, y - 14, "-1", "#ff8fa3");
+  }
+  if (name === "die") {
+    effects.burst(x, y, { color: ["#ef476f", "#ffd166", "#fff"], count: 40, speed: [60, 200], gravity: 300 });
+    camera.shake(0.6);
+    if (id === room?.playerId) effects.flash("#ef476f");
+  }
+}
 
 function aimAngle(): number {
   const me = room!.state.players[room!.playerId];
@@ -29,9 +72,21 @@ function aimAngle(): number {
   return Math.atan2(mouse.y - (me.y + PLAYER.h / 2), mouse.x - (me.x + PLAYER.w / 2));
 }
 
-function update() {
-  if (!room?.state?.players[room.playerId]) return;
+function update(dt: number) {
   input.poll();
+  effects.update(dt);
+  camera.update(dt);
+  if (input.wasPressed("mute")) audio.muted = !audio.muted;
+  if (!room?.state?.players[room.playerId]) return input.endUpdate();
+  for (const [id, p] of Object.entries(room.state.players)) {
+    const entry = animated(id);
+    entry.hurt = Math.max(0, entry.hurt - dt);
+    entry.animator.play(
+      entry.hurt > 0 ? "hurt" : p.dash > 0 ? "dash" : p.wall !== 0 && p.vy > 0 ? "wall"
+        : !p.ground ? (p.vy < 0 ? "jump" : "fall") : Math.abs(p.vx) > 10 ? "run" : "idle",
+    );
+    entry.animator.update(dt);
+  }
   let keys = 0;
   // A tap shorter than one update still counts.
   for (const action of ["left", "right", "up", "down", "dash", "fire"] as const) {
@@ -42,8 +97,13 @@ function update() {
 }
 
 function render() {
-  const { context } = screen;
   screen.clear("#171a2b");
+  camera.draw(screen.context, scene);
+  effects.drawFlash(screen.context, WIDTH, HEIGHT);
+}
+
+function scene() {
+  const { context } = screen;
   context.fillStyle = "#3d4266";
   for (const s of SOLIDS) context.fillRect(s.x, s.y, s.w, s.h);
   if (!room?.state?.players[room.playerId]) return;
@@ -61,10 +121,15 @@ function render() {
     // Your own player is predicted; the others are blended between snapshots.
     const { x, y } = mine ? real : other;
     const color = COLORS[real.color];
-    context.fillStyle = color;
-    context.globalAlpha = real.dash > 0 ? 0.55 : 1;
-    context.fillRect(x, y, PLAYER.w, PLAYER.h);
-    context.globalAlpha = 1;
+    const frame = animated(id).animator.frame;
+    context.save();
+    context.globalAlpha = real.dash > 0 ? 0.6 : 1;
+    context.translate(Math.round(x + PLAYER.w / 2), Math.round(y + PLAYER.h));
+    // Sliding faces away from the wall.
+    if ((real.wall !== 0 ? -real.wall : real.facing) < 0) context.scale(-1, 1);
+    // One row per colour in the sheet.
+    context.drawImage(assets.image("hero"), frame.x, real.color * frame.h, frame.w, frame.h, -8, -19, frame.w, frame.h);
+    context.restore();
 
     const aim = mine ? aimAngle() : real.aim;
     const cx = x + PLAYER.w / 2;
@@ -86,6 +151,15 @@ function render() {
     }
   }
 
+  effects.draw(context);
+  context.fillStyle = "#fff";
+  context.font = "9px sans-serif";
+  context.textAlign = "center";
+  for (const [id, other] of Object.entries(smooth.players)) {
+    const real = latest.players[id];
+    if (real && real.dead === 0 && id !== room.playerId) context.fillText(room.names[id] ?? "", other.x + PLAYER.w / 2, other.y - 9);
+  }
+
   const me = latest.players[room.playerId];
   if (me.dead > 0) {
     context.fillStyle = "#fff";
@@ -94,7 +168,7 @@ function render() {
     context.fillText(`Back in ${me.dead.toFixed(1)}`, WIDTH / 2, HEIGHT / 2);
   }
 
-  element("room").textContent = `Room ${room.code}`;
+  element("room").textContent = `Room ${room.code} · ${room.ping} ms`;
   element("scores").textContent = Object.values(latest.players)
     .map((p) => `${NAMES[p.color]}${p === me ? " (you)" : ""}: ${p.score}`)
     .join("   ");
@@ -114,9 +188,13 @@ async function enter(action: () => Promise<Room<State, Input>>) {
     room = await action();
     say("");
     show(true);
+    audio.music("music");
+    room.onEvent(({ name, data }) => react(name, data as { x: number; y: number; id: string }));
     room.on((event) => {
       if (event !== "lost") return;
       room = null;
+      animators.clear();
+      audio.music(null);
       show(false);
       say("Connection lost.");
     });
@@ -125,8 +203,12 @@ async function enter(action: () => Promise<Room<State, Input>>) {
   }
 }
 
-element("create").addEventListener("click", () => enter(() => client.createRoom()));
-element("join").addEventListener("click", () => enter(() => client.joinRoom(element<HTMLInputElement>("code").value)));
+const name = () => element<HTMLInputElement>("name").value;
+element("quick").addEventListener("click", () => enter(() => client.quickMatch({ name: name() })));
+element("create").addEventListener("click", () => enter(() => client.createRoom({ name: name() })));
+element("join").addEventListener("click", () =>
+  enter(() => client.joinRoom(element<HTMLInputElement>("code").value, { name: name() })),
+);
 element("copy").addEventListener("click", (event) => {
   (event.currentTarget as HTMLElement).blur();
   if (room && isNative()) void clipboard.write(room.code);

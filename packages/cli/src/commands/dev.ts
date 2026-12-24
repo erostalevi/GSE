@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { watch } from "node:fs";
+import { existsSync, watch, type FSWatcher } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { toHostConfig } from "../core/hostConfig.ts";
@@ -18,18 +18,21 @@ export async function dev(dir: string, players: number): Promise<void> {
 
   const children: ChildProcess[] = [];
   const windows = new Set<ChildProcess>();
+  const serverWatchers: FSWatcher[] = [];
   const stopAll = () => {
     for (const child of windows) child.kill();
     for (const child of children) stopTree(child);
   };
   process.once("exit", stopAll);
-  for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => process.exit(0));
+  // SIGHUP: the terminal was closed. The servers are detached and would otherwise stay up.
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, () => process.exit(0));
 
   const start = async (script: string, port: number, env: NodeJS.ProcessEnv = {}) => {
     if (await isListening(port)) throw new Error(`port ${port} is already in use`);
     const child = startPm(pm, ["run", script], { cwd: dir, env: { ...process.env, ...env } });
     children.push(child);
     await waitForPort(port, child);
+    return child;
   };
 
   let master: string | undefined;
@@ -39,11 +42,33 @@ export async function dev(dir: string, players: number): Promise<void> {
     await start("serve:master", MASTER_PORT, {
       GSE_MASTER_KEY: key, GSE_MASTER_PORT: String(MASTER_PORT), GSE_MASTER_HOST: "127.0.0.1",
     });
-    await start("serve:server", SERVER_PORT, {
-      GSE_MASTER_KEY: key, GSE_MASTER_URL: master, GSE_SERVER_PORT: String(SERVER_PORT),
-      GSE_SERVER_ID: "local", GSE_SERVER_NAME: "Local",
-      GSE_SERVER_URLS: `ws://127.0.0.1:${SERVER_PORT}`,
-    });
+    const startServer = () =>
+      start("serve:server", SERVER_PORT, {
+        GSE_MASTER_KEY: key, GSE_MASTER_URL: master, GSE_SERVER_PORT: String(SERVER_PORT),
+        GSE_SERVER_ID: "local", GSE_SERVER_NAME: "Local",
+        GSE_SERVER_URLS: `ws://127.0.0.1:${SERVER_PORT}`,
+      });
+    let server = await startServer();
+
+    // The server does not reload itself: restart it when the rules or server code change.
+    let pending: NodeJS.Timeout | undefined;
+    let restart: Promise<unknown> = Promise.resolve();
+    for (const folder of ["shared", "server"]) {
+      if (!existsSync(join(dir, folder))) continue;
+      serverWatchers.push(watch(join(dir, folder), { recursive: true }, () => {
+        clearTimeout(pending);
+        pending = setTimeout(() => {
+          restart = restart.then(async () => {
+            const exited = new Promise((resolve) => server.exitCode === null ? server.once("exit", resolve) : resolve(null));
+            stopTree(server);
+            await exited;
+            children.splice(children.indexOf(server), 1);
+            server = await startServer();
+            console.log("Game server restarted (running matches ended)");
+          }).catch((error: Error) => console.error(error.message));
+        }, 300);
+      }));
+    }
   }
   await start("serve", manifest.app.port);
 
@@ -57,7 +82,10 @@ export async function dev(dir: string, players: number): Promise<void> {
     await mkdir(join(dir, ".gse"), { recursive: true });
     for (let player = 1; player <= players; player++) {
       // Each extra window gets its own saved data.
-      const config = toHostConfig(manifest, { devtools: true, master });
+      // Side by side, so each player window stays visible.
+      const position: [number, number] | undefined =
+        players > 1 ? [20 + (player - 1) * (manifest.app.view.width + 12), 60] : undefined;
+      const config = toHostConfig(manifest, { devtools: true, master, position });
       if (player > 1) config.appId += `.player${player}`;
       const path = player > 1 ? configPath.replace(".json", `${player}.json`) : configPath;
       await writeFile(path, JSON.stringify(config));
@@ -97,5 +125,6 @@ export async function dev(dir: string, players: number): Promise<void> {
   await openWindows();
   await closed;
   watcher.close();
+  for (const w of serverWatchers) w.close();
   stopAll();
 }

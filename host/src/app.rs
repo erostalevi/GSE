@@ -1,6 +1,6 @@
 //! Window and webview: the adapter between the operating system and the bridge.
 
-use crate::bridge::{self, Platform};
+use crate::bridge::{self, Dialog, Outcome, Platform};
 use crate::config::HostConfig;
 use crate::pak::Pak;
 use crate::storage::Storage;
@@ -11,6 +11,43 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::{Fullscreen, Window, WindowBuilder};
 use wry::http::{header, Request, Response, StatusCode};
 use wry::{NewWindowResponse, PermissionKind, PermissionResponse, WebContext, WebViewBuilder};
+
+enum UserEvent {
+    /// A call from the game.
+    Message(String),
+    /// A call that finished later, after a dialog.
+    Done(u64, Result<serde_json::Value, String>),
+}
+
+fn run_dialog(dialog: Dialog) -> Result<serde_json::Value, String> {
+    use serde_json::{json, Value};
+    pollster::block_on(async {
+        match dialog {
+            Dialog::Save { name, text } => {
+                let Some(file) = rfd::AsyncFileDialog::new().set_file_name(name).save_file().await else {
+                    return Ok(Value::Bool(false));
+                };
+                file.write(text.as_bytes()).await.map_err(|e| format!("cannot write the file: {e}"))?;
+                Ok(Value::Bool(true))
+            }
+            Dialog::Open { extensions } => {
+                let mut picker = rfd::AsyncFileDialog::new();
+                if !extensions.is_empty() {
+                    picker = picker.add_filter("Files", &extensions);
+                }
+                let Some(file) = picker.pick_file().await else {
+                    return Ok(Value::Null);
+                };
+                let size = std::fs::metadata(file.path()).map_err(|e| e.to_string())?.len();
+                if size > bridge::MAX_FILE as u64 {
+                    return Err("file is larger than 10 MB".into());
+                }
+                let text = String::from_utf8(file.read().await).map_err(|_| "not a text file")?;
+                Ok(json!({ "name": file.file_name(), "text": text }))
+            }
+        }
+    })
+}
 
 pub enum Source {
     Pak(Pak),
@@ -56,8 +93,9 @@ fn origin(url: &str) -> Option<&str> {
 }
 
 pub fn run(config: HostConfig, source: Source) -> Result<(), String> {
-    let event_loop = EventLoopBuilder::<String>::with_user_event().build();
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
+    let dialogs = event_loop.create_proxy();
 
     let view = &config.view;
     let mut builder = WindowBuilder::new()
@@ -78,6 +116,9 @@ pub fn run(config: HostConfig, source: Source) -> Result<(), String> {
     }
     if view.fullscreen {
         builder = builder.with_fullscreen(Some(Fullscreen::Borderless(None)));
+    }
+    if let Some((x, y)) = config.position {
+        builder = builder.with_position(tao::dpi::LogicalPosition::new(x, y));
     }
     #[cfg(windows)]
     {
@@ -128,7 +169,7 @@ pub fn run(config: HostConfig, source: Source) -> Result<(), String> {
         })
         .with_ipc_handler(move |request: Request<String>| {
             if origin(&request.uri().to_string()) == Some(ipc_origin.as_str()) {
-                let _ = proxy.send_event(request.into_body());
+                let _ = proxy.send_event(UserEvent::Message(request.into_body()));
             }
         });
 
@@ -150,25 +191,36 @@ pub fn run(config: HostConfig, source: Source) -> Result<(), String> {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 *control_flow = ControlFlow::Exit;
             }
-            Event::UserEvent(message) => {
+            Event::UserEvent(UserEvent::Message(message)) => {
                 let mut native = Native { window: &window, quit: false };
                 if let Some(reply) = bridge::handle(&message, &config, &mut storage, &mut native) {
-                    let (ok, value) = match reply.result {
-                        Ok(value) => (true, value),
-                        Err(error) => (false, serde_json::Value::String(error)),
-                    };
-                    let _ = webview.evaluate_script(&format!(
-                        "window.__GSE__.settle({}, {ok}, {value})",
-                        reply.id
-                    ));
+                    match reply.result {
+                        Ok(Outcome::Value(value)) => settle(&webview, reply.id, Ok(value)),
+                        Ok(Outcome::Dialog(dialog)) => {
+                            let proxy = dialogs.clone();
+                            std::thread::spawn(move || {
+                                let _ = proxy.send_event(UserEvent::Done(reply.id, run_dialog(dialog)));
+                            });
+                        }
+                        Err(error) => settle(&webview, reply.id, Err(error)),
+                    }
                 }
                 if native.quit {
                     *control_flow = ControlFlow::Exit;
                 }
             }
+            Event::UserEvent(UserEvent::Done(id, result)) => settle(&webview, id, result),
             _ => {}
         }
     })
+}
+
+fn settle(webview: &wry::WebView, id: u64, result: Result<serde_json::Value, String>) {
+    let (ok, value) = match result {
+        Ok(value) => (true, value),
+        Err(error) => (false, serde_json::Value::String(error)),
+    };
+    let _ = webview.evaluate_script(&format!("window.__GSE__.settle({id}, {ok}, {value})"));
 }
 
 #[cfg(target_os = "macos")]

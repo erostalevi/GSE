@@ -28,8 +28,9 @@ impl Pak {
     /// macOS app bundle, or data appended to the executable itself (Windows).
     pub fn find_embedded() -> Result<Option<Pak>, String> {
         let exe = std::env::current_exe().map_err(|e| format!("cannot locate executable: {e}"))?;
-        if let Some(contents) = exe.parent().and_then(Path::parent) {
-            let bundled = contents.join("Resources").join("game.pak");
+        // Only inside a real app bundle: elsewhere a stray Resources folder could replace the game.
+        #[cfg(target_os = "macos")]
+        if let Some(bundled) = bundle_pak(&exe) {
             if bundled.is_file() {
                 return Pak::open(&bundled).map(Some);
             }
@@ -78,6 +79,16 @@ impl Pak {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn bundle_pak(exe: &Path) -> Option<std::path::PathBuf> {
+    let macos = exe.parent()?;
+    let contents = macos.parent()?;
+    let is_bundle = macos.file_name()? == "MacOS"
+        && contents.file_name()? == "Contents"
+        && contents.parent()?.extension()? == "app";
+    is_bundle.then(|| contents.join("Resources").join("game.pak"))
+}
+
 fn has_footer(file: &mut File) -> Result<bool, String> {
     let io = |e: std::io::Error| format!("cannot read game data: {e}");
     if file.metadata().map_err(io)?.len() < FOOTER {
@@ -120,6 +131,14 @@ mod tests {
         let pak = Pak::open(&path).unwrap();
         assert_eq!(pak.get("index.html"), Some(&b"hi"[..]));
         assert_eq!(pak.get("../etc/passwd"), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn looks_for_game_data_only_in_app_bundles() {
+        assert!(bundle_pak(Path::new("/x/G.app/Contents/MacOS/g")).is_some());
+        assert!(bundle_pak(Path::new("/x/Downloads/g")).is_none());
+        assert!(bundle_pak(Path::new("/x/Contents/MacOS/g")).is_none());
     }
 
     #[test]

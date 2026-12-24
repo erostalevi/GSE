@@ -74,6 +74,10 @@ Runners have no real camera or display, so capture and frame rate still need a r
 ## Fix after first use
 Game key bindings called `preventDefault` on keys typed into text fields, so room codes with bound letters could not be typed. `createInput` now ignores key presses from inputs, text areas, selects and editable elements (covered by a test).
 
+## Later round
+
+See [REVIEW.md](REVIEW.md) for the review, fixes and features of 2026-12-24.
+
 ## Risks and pending
 - Windows: passes in CI but has not been used by a person; the `.exe` icon and version details were not inspected.
 - Real camera/microphone capture, gamepad and pointer lock need a person to try them.

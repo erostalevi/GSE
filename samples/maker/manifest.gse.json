@@ -1,0 +1,28 @@
+{
+  "name": "maker",
+  "id": "cl.gse.maker",
+  "title": "GSE Maker",
+  "icon": "./src/assets/icon.png",
+  "version": "0.0.1",
+  "engine": "0.1.0",
+  "build": {
+    "outDir": "dist"
+  },
+  "app": {
+    "port": 20092,
+    "view": {
+      "width": 960,
+      "height": 540,
+      "resizable": true,
+      "fullscreen": false
+    },
+    "capabilities": [
+      "camera",
+      "microphone",
+      "files",
+      "gamepad",
+      "fullscreen",
+      "storage"
+    ]
+  }
+}

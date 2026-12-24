@@ -18,12 +18,14 @@ export interface HostConfig {
   csp?: string;
   multiplayer?: { master: string; allowCustomServer: boolean };
   devtools: boolean;
+  position?: [number, number];
 }
 
 export interface HostConfigOptions {
   devtools?: boolean;
   /** Replaces the manifest's master, so development uses a local one. */
   master?: string;
+  position?: [number, number];
 }
 
 export function contentSecurityPolicy(manifest: Manifest): string {
@@ -72,5 +74,6 @@ export function toHostConfig(manifest: Manifest, options: HostConfigOptions = {}
       allowCustomServer: manifest.multiplayer["allow-custom-server"] ?? false,
     },
     devtools: options.devtools ?? false,
+    ...(options.position && { position: options.position }),
   };
 }

@@ -169,7 +169,7 @@ Your sample, plus proposed additions:
 - Unknown fields are errors, to catch typos.
 - `multiplayer` is only for multiplayer games. Only the master address is fixed at build time; game servers can change without a new bundle.
 
-**Capabilities** (denied unless listed): `camera`, `microphone`, `network` (with a list of allowed origins), `gamepad`, `clipboard`, `storage`, `fullscreen`. Allowed origins go in `app.network`.
+**Capabilities** (denied unless listed): `camera`, `microphone`, `network` (with a list of allowed origins), `gamepad`, `clipboard`, `storage`, `fullscreen`, `files`. Allowed origins go in `app.network`.
 
 ## 7. Security (proposed)
 

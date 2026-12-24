@@ -16,6 +16,9 @@ pub struct HostConfig {
     pub multiplayer: Option<Multiplayer>,
     #[serde(default)]
     pub devtools: bool,
+    /// Where the window opens; `gse dev` uses it to put player windows side by side.
+    #[serde(default)]
+    pub position: Option<(f64, f64)>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -83,6 +86,7 @@ pub mod tests {
             csp: None,
             multiplayer: None,
             devtools: false,
+            position: None,
         }
     }
 

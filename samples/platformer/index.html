@@ -16,9 +16,10 @@
     <div id="menu">
       <h1>GSE Platformer</h1>
       <div id="region"></div>
-      <button id="create">Create room</button>
+      <input id="name" placeholder="Your name" maxlength="16" autocomplete="off" />
+      <div><button id="quick">Quick match</button> <button id="create">Create private room</button></div>
       <div><input id="code" placeholder="Room code" autocomplete="off" /> <button id="join">Join</button></div>
-      <p>A/D run · W or Space jump (twice) · S fast fall · Shift or right click dash · mouse aim and shoot</p>
+      <p>A/D run · W or Space jump (twice) · S fast fall · Shift or right click dash · mouse aim and shoot · M sound</p>
       <p id="status">Connecting...</p>
     </div>
     <div id="hud" hidden><span id="room"></span><button id="copy">Copy code</button><span id="scores"></span></div>

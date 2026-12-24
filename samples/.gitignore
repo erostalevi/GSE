@@ -1,2 +1,4 @@
 # Lockfiles are regenerated against the synced GSE libraries.
 package-lock.json
+.gse/
+release/

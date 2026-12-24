@@ -5,7 +5,16 @@ use crate::config::HostConfig;
 use crate::storage::Storage;
 use serde_json::{json, Value};
 
-const MAX_MESSAGE: usize = 11 * 1024 * 1024;
+/// Room for a 10 MB value after JSON escaping. bridge.js rejects anything larger.
+const MAX_MESSAGE: usize = 32 * 1024 * 1024;
+pub const MAX_FILE: usize = 10 * 1024 * 1024;
+
+/// A system dialog the window must show; only what the player picks there is touched.
+#[derive(Debug, PartialEq)]
+pub enum Dialog {
+    Save { name: String, text: String },
+    Open { extensions: Vec<String> },
+}
 
 /// What the bridge needs from the window and the operating system.
 pub trait Platform {
@@ -20,7 +29,13 @@ pub trait Platform {
 
 pub struct Reply {
     pub id: u64,
-    pub result: Result<Value, String>,
+    pub result: Result<Outcome, String>,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    Value(Value),
+    Dialog(Dialog),
 }
 
 pub fn handle(
@@ -36,7 +51,45 @@ pub fn handle(
     let id = request.get("id")?.as_u64()?;
     let command = request.get("cmd")?.as_str()?;
     let args = request.get("args").cloned().unwrap_or(Value::Null);
-    Some(Reply { id, result: dispatch(command, &args, config, storage, platform) })
+    let result = match command {
+        "files.save" | "files.open" => dialog(command, &args, config).map(Outcome::Dialog),
+        _ => dispatch(command, &args, config, storage, platform).map(Outcome::Value),
+    };
+    Some(Reply { id, result })
+}
+
+fn dialog(command: &str, args: &Value, config: &HostConfig) -> Result<Dialog, String> {
+    if !config.allows("files") {
+        return Err("capability not granted: files".into());
+    }
+    if command == "files.open" {
+        let extensions = args
+            .get("extensions")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|e| !e.is_empty() && e.len() <= 16 && e.chars().all(|c| c.is_ascii_alphanumeric()))
+            .map(String::from)
+            .collect();
+        return Ok(Dialog::Open { extensions });
+    }
+    let text = args.get("text").and_then(Value::as_str).ok_or("missing text argument: text")?;
+    if text.len() > MAX_FILE {
+        return Err("file is larger than 10 MB".into());
+    }
+    // A suggested name only: no folders, so it cannot point anywhere.
+    let name: String = args
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control() && !"/\\:*?\"<>|".contains(*c))
+        .take(128)
+        .collect();
+    let name = name.trim_start_matches('.').to_string();
+    let name = if name.is_empty() { "file.txt".into() } else { name };
+    Ok(Dialog::Save { name, text: text.into() })
 }
 
 fn dispatch(
@@ -64,6 +117,10 @@ fn dispatch(
     };
 
     match command {
+        "dev.log" if config.devtools => {
+            let line: String = text("text")?.chars().take(4000).filter(|c| *c == '\n' || !c.is_control()).collect();
+            eprintln!("[game {}] {line}", text("level")?.chars().filter(char::is_ascii_alphabetic).collect::<String>());
+        }
         "window.setTitle" => platform.set_title(text("title")?),
         "window.setSize" => {
             if !config.view.resizable {
@@ -150,7 +207,7 @@ mod tests {
         }
     }
 
-    fn call(config: &HostConfig, fake: &mut Fake, message: &str) -> Result<Value, String> {
+    fn call(config: &HostConfig, fake: &mut Fake, message: &str) -> Result<Outcome, String> {
         let mut storage = Storage::open(std::env::temp_dir().join("gse-bridge-test.json"));
         handle(message, config, &mut storage, fake).expect("reply").result
     }
@@ -163,6 +220,17 @@ mod tests {
             assert!(result.unwrap_err().contains("capability not granted"), "{cmd}");
         }
         assert!(fake.calls.is_empty());
+    }
+
+    #[test]
+    fn file_dialogs_need_the_capability_and_take_only_a_file_name() {
+        let message = r#"{"id":1,"cmd":"files.save","args":{"name":"../../.zshrc","text":"x"}}"#;
+        let mut fake = Fake::default();
+        assert!(call(&config(&[]), &mut fake, message).is_err());
+        let Ok(Outcome::Dialog(Dialog::Save { name, .. })) = call(&config(&["files"]), &mut fake, message) else {
+            panic!("expected a dialog");
+        };
+        assert!(!name.contains('/') && !name.starts_with('.'), "{name}");
     }
 
     #[test]

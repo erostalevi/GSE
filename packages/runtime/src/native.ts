@@ -49,6 +49,11 @@ export const storage = {
   keys: () => invoke<string[]>("storage.keys"),
 };
 
+export const nativeFiles = {
+  save: (name: string, text: string) => invoke<boolean>("files.save", { name, text }),
+  open: (extensions: string[]) => invoke<{ name: string; text: string } | null>("files.open", { extensions }),
+};
+
 export const clipboard = {
   read: () => invoke<string>("clipboard.read"),
   write: (text: string) => invoke<void>("clipboard.write", { text }),

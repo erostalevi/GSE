@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>GSE Maker</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #0f111a; color: #fff; font: 13px sans-serif; overflow: hidden; user-select: none; }
+      #bar { position: absolute; z-index: 1; left: 8px; right: 8px; top: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+      button, select { font: inherit; padding: 3px 8px; }
+      #status { text-shadow: 0 1px 2px #000; }
+      #help { position: absolute; z-index: 1; left: 8px; bottom: 6px; text-shadow: 0 1px 2px #000; }
+    </style>
+  </head>
+  <body>
+    <div id="bar">
+      <button data-do="mode">Play (Tab)</button>
+      <button data-do="undo">Undo (Z)</button>
+      <button data-do="new">New</button>
+      <label>Slot <select id="slot"><option>1</option><option>2</option><option>3</option></select></label>
+      <button data-do="export">Export</button>
+      <button data-do="import">Import</button>
+      <button data-do="selfie">Selfie head (C)</button>
+      <button data-do="voice">Shout to jump (V)</button>
+      <button data-do="mute">Sound (M)</button>
+      <span id="status">Loading...</span>
+    </div>
+    <div id="help"></div>
+    <canvas id="game"></canvas>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

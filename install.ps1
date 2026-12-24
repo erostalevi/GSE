@@ -13,6 +13,7 @@
   $repo = Join-Path $gseHome "repo"
   if (Test-Path (Join-Path $repo ".git")) {
     git -C $repo fetch --quiet --tags origin
+    if ($LASTEXITCODE -ne 0) { throw "could not download GSE" }
     git -C $repo reset --quiet --hard origin/main
   } else {
     New-Item -ItemType Directory -Force $gseHome | Out-Null
@@ -25,9 +26,12 @@
   if ($LASTEXITCODE -ne 0) { throw "installation failed" }
 
   $bin = Join-Path $gseHome "bin"
-  $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+  # Read and write the raw registry value, so %VARIABLES% in PATH survive.
+  $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment", $true)
+  $userPath = $key.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
   if (($userPath -split ";") -notcontains $bin) {
-    [Environment]::SetEnvironmentVariable("Path", "$bin;$userPath", "User")
-    Write-Host "Added $bin to your PATH. Open a new terminal."
+    $key.SetValue("Path", "$bin;$userPath", [Microsoft.Win32.RegistryValueKind]::ExpandString)
+    Write-Host "Added $bin to your PATH. Open a new terminal (or sign out and in)."
   }
+  $key.Close()
 }

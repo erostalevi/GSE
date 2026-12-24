@@ -8,6 +8,7 @@ export const CAPABILITIES = [
   "clipboard",
   "storage",
   "fullscreen",
+  "files",
 ] as const;
 
 export type Capability = (typeof CAPABILITIES)[number];

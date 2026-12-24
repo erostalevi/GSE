@@ -3,7 +3,7 @@ import { decode } from "./codec.ts";
 import { applyPatch, interpolate, type Patch } from "./delta.ts";
 import type { GameDefinition } from "./game.ts";
 import {
-  isAllowedServerUrl, parseServerEntry, PROTOCOL, serverOfCode,
+  cleanName, isAllowedServerUrl, parseServerEntry, PROTOCOL, serverOfCode,
   type ClientMessage, type ErrorCode, type ServerEntry, type ServerMessage,
 } from "./protocol.ts";
 import { createChooser, score, type Hysteresis, type Probe } from "./selection.ts";
@@ -43,7 +43,39 @@ export class NetError extends Error {
 }
 
 const PROBE_TIMEOUT = 2000;
+const MAX_SERVERS = 32;
+const PROBES_AT_ONCE = 6;
+const PING_MS = 2000;
+/** Silence this long means the connection is gone, even if the socket has not noticed. */
+const DEAD_MS = 8000;
 const CUSTOM = "custom";
+
+export interface EnterOptions {
+  /** Shown to other players. */
+  name?: string;
+  /** Lets quick match put strangers in this room. */
+  public?: boolean;
+}
+
+export type RoomEvent = "state" | "players" | "lost" | "reconnected";
+export interface GameEvent {
+  name: string;
+  data?: unknown;
+}
+
+async function mapLimited<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const index = next++;
+        results[index] = await run(items[index]);
+      }
+    }),
+  );
+  return results;
+}
 
 const memoryStore = (): Store => {
   const values = new Map<string, unknown>();
@@ -127,7 +159,13 @@ export function createNetClient<State, Input>(options: ClientOptions<State, Inpu
       list = await store.get(listKey);
       if (!Array.isArray(list)) throw new NetError("unreachable");
     }
-    servers = (Array.isArray(list) ? list : []).map(parseServerEntry).filter((s): s is ServerEntry => s !== null);
+    // A hostile or broken list must not make every player open thousands of sockets.
+    const seen = new Map<string, ServerEntry>();
+    for (const item of Array.isArray(list) ? list : []) {
+      const entry = parseServerEntry(item);
+      if (entry && !seen.has(entry.id) && seen.size < MAX_SERVERS) seen.set(entry.id, entry);
+    }
+    servers = [...seen.values()];
     changed();
   }
 
@@ -144,7 +182,7 @@ export function createNetClient<State, Input>(options: ClientOptions<State, Inpu
   }
 
   async function measureAll(): Promise<void> {
-    const results = await Promise.all(all().map(async (s) => [s.id, await measure(s)] as const));
+    const results = await mapLimited(all(), PROBES_AT_ONCE, async (s) => [s.id, await measure(s)] as const);
     serverChooser.update(new Map(results.map(([id, scores]) => [id, Math.min(...scores.values())])));
     changed();
   }
@@ -185,6 +223,15 @@ export function createNetClient<State, Input>(options: ClientOptions<State, Inpu
     let playerId = "";
     let token = "";
     let players: string[] = [];
+    let names: Record<string, string> = {};
+    let ping = 0;
+    let heard = 0;
+    let moving = false;
+    let recovering = false;
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
+    const gameEvents = new Set<(event: GameEvent) => void>();
+    const deliver = (name: string, data?: unknown) => gameEvents.forEach((l) => l({ name, data }));
+    const predicts = () => game.mode === "realtime" && !game.view;
     let tickRate = game.tickRate ?? 30;
     let serverState: unknown;
     let predicted: unknown;
@@ -192,8 +239,8 @@ export function createNetClient<State, Input>(options: ClientOptions<State, Inpu
     let pending: { seq: number; input: Input }[] = [];
     let history: { at: number; state: unknown }[] = [];
     let left = false;
-    const events = new Set<(event: "state" | "players" | "lost" | "reconnected") => void>();
-    const emit = (event: "state" | "players" | "lost" | "reconnected") => events.forEach((l) => l(event));
+    const events = new Set<(event: RoomEvent) => void>();
+    const emit = (event: RoomEvent) => events.forEach((l) => l(event));
 
     const predict = () => {
       if (game.mode !== "realtime" || game.view) return (predicted = serverState);
@@ -211,7 +258,13 @@ export function createNetClient<State, Input>(options: ClientOptions<State, Inpu
         emit("state");
       } else if (message.t === "players") {
         players = message.players;
+        names = message.names;
         emit("players");
+      } else if (message.t === "event") {
+        // Our own were already played when we predicted the input.
+        if (!(predicts() && message.from === playerId)) deliver(message.name, message.data);
+      } else if (message.t === "pong") {
+        ping = Math.round(performance.now() - message.n);
       }
     };
 
@@ -227,6 +280,7 @@ export function createNetClient<State, Input>(options: ClientOptions<State, Inpu
           next.send(JSON.stringify(first));
         };
         next.onmessage = (event) => {
+          heard = performance.now();
           let message: ServerMessage;
           try {
             message = (typeof event.data === "string"
@@ -242,7 +296,7 @@ export function createNetClient<State, Input>(options: ClientOptions<State, Inpu
             return reject(new NetError(message.code));
           }
           if (message.t === "joined") {
-            ({ code, playerId, token, players, tickRate } = message);
+            ({ code, playerId, token, players, names, tickRate } = message);
             return;
           }
           receive(message);
@@ -252,24 +306,58 @@ export function createNetClient<State, Input>(options: ClientOptions<State, Inpu
             resolve(next);
           }
         };
-        next.onclose = () => {
+        next.onclose = (event) => {
           clearTimeout(timeout);
           if (!entered) return reject(new NetError("unreachable"));
-          if (next === socket && !left) void recover();
+          // 4000: the server replaced this socket with our newer one.
+          if (next === socket && !left && !moving && event.code !== 4000) void recover();
         };
       });
     }
 
     async function move(address: string): Promise<void> {
       const previous = socket;
-      socket = await open(address, { t: "resume", token });
+      moving = true;
+      try {
+        const next = await open(address, { t: "resume", token });
+        // The player may have left while we were connecting.
+        if (left) {
+          next.send(JSON.stringify({ t: "leave" }));
+          return next.close();
+        }
+        socket = next;
+      } finally {
+        moving = false;
+      }
       url = address;
       previous.close();
       pending = [];
       emit("reconnected");
     }
 
+    function watch(): void {
+      heartbeat = setInterval(() => {
+        if (recovering || moving || socket.readyState !== 1) return;
+        if (performance.now() - heard > DEAD_MS) {
+          socket.onclose = null;
+          socket.close();
+          return void recover();
+        }
+        socket.send(JSON.stringify({ t: "ping", n: performance.now() }));
+      }, PING_MS);
+    }
+
     async function recover(): Promise<void> {
+      if (recovering) return;
+      recovering = true;
+      try {
+        await retry();
+      } finally {
+        recovering = false;
+      }
+    }
+
+    async function retry(): Promise<void> {
       // Try every address for a while; the server holds the seat for 15 seconds.
       for (let attempt = 0; attempt < 6 && !left; attempt++) {
         try {
@@ -287,6 +375,7 @@ export function createNetClient<State, Input>(options: ClientOptions<State, Inpu
 
     function leave(): void {
       left = true;
+      clearInterval(heartbeat);
       if (socket?.readyState === 1) socket.send(JSON.stringify({ t: "leave" }));
       socket?.close();
       if (room === handle) room = null;
@@ -298,6 +387,16 @@ export function createNetClient<State, Input>(options: ClientOptions<State, Inpu
       move,
       async start(first: ClientMessage) {
         socket = await open(url, first);
+        heard = performance.now();
+        watch();
+      },
+      /** Round trip to the server in ms, measured during the match. */
+      get ping() { return ping; },
+      get names() { return names; },
+      /** Things the rules announced with `emit`: play sounds and effects here. */
+      onEvent(listener: (event: GameEvent) => void) {
+        gameEvents.add(listener);
+        return () => void gameEvents.delete(listener);
       },
       get url() { return url; },
       get code() { return code; },
@@ -324,11 +423,14 @@ export function createNetClient<State, Input>(options: ClientOptions<State, Inpu
         pending.push({ seq: ++seq, input });
         if (pending.length > 120) pending.shift();
         socket.send(JSON.stringify({ t: "input", seq, data: input }));
-        if (game.mode === "realtime" && !game.view) {
-          game.applyInput(predicted as State, playerId, input, 1 / tickRate);
+        if (predicts()) {
+          // Only this first application plays effects; replays after a snapshot stay silent.
+          game.applyInput(predicted as State, playerId, input, 1 / tickRate, {
+            emit: (name, data, to) => void ((to === undefined || to === playerId) && deliver(name, data)),
+          });
         }
       },
-      on(listener: (event: "state" | "players" | "lost" | "reconnected") => void) {
+      on(listener: (event: RoomEvent) => void) {
         events.add(listener);
         return () => void events.delete(listener);
       },
@@ -337,13 +439,31 @@ export function createNetClient<State, Input>(options: ClientOptions<State, Inpu
     return handle;
   }
 
-  async function enter(entry: ServerEntry, first: ClientMessage) {
-    room?.leave();
-    const next = createRoom(entry, await bestUrl(entry));
-    await next.start(first);
-    room = next;
-    schedule();
-    return next;
+  let entering: Promise<unknown> = Promise.resolve();
+
+  /** One at a time, so a double click cannot leave an orphan room behind. */
+  function enter(entry: ServerEntry, first: ClientMessage) {
+    const attempt = entering.then(async () => {
+      room?.leave();
+      const next = createRoom(entry, await bestUrl(entry));
+      await next.start(first);
+      if (closed) {
+        next.leave();
+        throw new NetError("unreachable");
+      }
+      room = next;
+      schedule();
+      return next;
+    });
+    entering = attempt.catch(() => {});
+    return attempt;
+  }
+
+  async function chosen(): Promise<ServerEntry> {
+    if (!current()) await measureAll();
+    const entry = current();
+    if (!entry) throw new NetError("unreachable");
+    return entry;
   }
 
   return {
@@ -387,20 +507,21 @@ export function createNetClient<State, Input>(options: ClientOptions<State, Inpu
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
-    async createRoom() {
-      if (!current()) await measureAll();
-      const entry = current();
-      if (!entry) throw new NetError("unreachable");
-      return enter(entry, { t: "create" });
+    async createRoom(settings: EnterOptions = {}) {
+      return enter(await chosen(), { t: "create", name: cleanName(settings.name), public: settings.public });
     },
-    async joinRoom(code: string) {
+    /** Joins an open public room on the chosen server, or opens one. */
+    async quickMatch(settings: Pick<EnterOptions, "name"> = {}) {
+      return enter(await chosen(), { t: "quick", name: cleanName(settings.name) });
+    },
+    async joinRoom(code: string, settings: Pick<EnterOptions, "name"> = {}) {
       const wanted = code.trim();
       const id = serverOfCode(wanted).toLowerCase();
-      const find = () => servers.find((s) => s.id.toLowerCase() === id) ?? (custom ?? undefined);
+      const find = () => servers.find((s) => s.id.toLowerCase() === id) ?? custom ?? undefined;
       if (!find()) await refresh();
       const entry = find();
       if (!entry) throw new NetError("no-such-room");
-      return enter(entry, { t: "join", code: wanted });
+      return enter(entry, { t: "join", code: wanted, name: cleanName(settings.name) });
     },
     close() {
       closed = true;

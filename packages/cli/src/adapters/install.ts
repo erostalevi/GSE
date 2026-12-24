@@ -61,7 +61,16 @@ export function releasedVersions(force = false): string[] {
 
 export function installVersion(wanted: string): void {
   console.log(`Installing GSE ${wanted}...`);
-  execFileSync(process.execPath, [join(repo(), "install.mjs"), "--version", wanted], { stdio: "inherit" });
+  // Use that release's installer: the clone's copy is as old as the first install.
+  let script = join(repo(), "install.mjs");
+  try {
+    const source = execFileSync("git", ["-C", repo(), "show", `v${wanted}:install.mjs`], { encoding: "utf8" });
+    script = join(gseHome, "install-next.mjs");
+    writeFileSync(script, source);
+  } catch {
+    // No such tag: fall back to the installer at hand.
+  }
+  execFileSync(process.execPath, [script, "--version", wanted], { stdio: "inherit" });
 }
 
 /**

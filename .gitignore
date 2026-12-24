@@ -6,3 +6,6 @@ host/target/
 .DS_Store
 *.log
 .claude/
+
+# Downloaded asset packs: copy only the files a game uses
+/*.zip

@@ -29,19 +29,23 @@ const compare = (a, b) => {
 const releaseTags = () =>
   git("tag", "--list", "v*").split("\n").filter((t) => /^v\d+\.\d+\.\d+$/.test(t)).map((t) => t.slice(1)).sort(compare);
 
+/** Fetches every published host, so this machine can also bundle for the others. */
 async function downloadHost(source, version) {
   const manifest = join(source, "host", "checksums.json");
   if (!existsSync(manifest)) return false;
-  const expected = JSON.parse(readFileSync(manifest, "utf8"))[platform];
-  if (!expected) return false;
-  const response = await fetch(`${RELEASES}/v${version}/gse-host-${platform}${windows ? ".exe" : ""}`);
-  if (!response.ok) return false;
-  const data = Buffer.from(await response.arrayBuffer());
-  if (createHash("sha256").update(data).digest("hex") !== expected) {
-    throw new Error("the downloaded window host does not match its checksum; nothing was installed");
+  let own = false;
+  for (const [key, expected] of Object.entries(JSON.parse(readFileSync(manifest, "utf8")))) {
+    if (!/^(darwin|win32)-(arm64|x64)$/.test(key)) continue;
+    const response = await fetch(`${RELEASES}/v${version}/gse-host-${key}${key.startsWith("win32") ? ".exe" : ""}`);
+    if (!response.ok) continue;
+    const data = Buffer.from(await response.arrayBuffer());
+    if (createHash("sha256").update(data).digest("hex") !== expected) {
+      throw new Error("a downloaded window host does not match its checksum; nothing was installed");
+    }
+    writeHost(source, key, data);
+    own ||= key === platform;
   }
-  writeHost(source, platform, data);
-  return true;
+  return own;
 }
 
 function writeHost(source, key, data) {
@@ -84,8 +88,23 @@ async function install(wanted) {
       `no window host is published for ${platform} in version ${version}, and Rust is not installed to compile it (https://rustup.rs)`,
     );
   }
-  rmSync(target, { recursive: true, force: true });
+  // Swap by renaming, so a version that is in use is never left half deleted.
+  const old = `${target}.old`;
+  rmSync(old, { recursive: true, force: true });
+  if (existsSync(target)) {
+    try {
+      renameSync(target, old);
+    } catch {
+      rmSync(staging, { recursive: true, force: true });
+      throw new Error(`GSE ${version} is in use. Close running games and "gse dev", then try again.`);
+    }
+  }
   renameSync(staging, target);
+  try {
+    rmSync(old, { recursive: true, force: true });
+  } catch {
+    // Removed on the next install.
+  }
   return version;
 }
 
@@ -96,7 +115,8 @@ function writeLauncher() {
   const bin = join(home, "bin");
   mkdirSync(bin, { recursive: true });
   if (windows) {
-    writeFileSync(join(bin, "gse.cmd"), `@echo off\r\nnode "${entry}" %*\r\n`);
+    // Relative to the script, so user names outside cmd's code page do not break it.
+    writeFileSync(join(bin, "gse.cmd"), `@echo off\r\nnode "%~dp0..\\versions\\${newest}\\packages\\cli\\bin\\gse.js" %*\r\n`);
   } else {
     const quoted = `'${entry.replaceAll("'", "'\\''")}'`;
     writeFileSync(join(bin, "gse"), `#!/bin/sh\nexec node ${quoted} "$@"\n`);

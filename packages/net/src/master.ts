@@ -5,7 +5,8 @@ import type { AddressInfo } from "node:net";
 import { isId, parseServerEntry, type ServerEntry } from "./protocol.ts";
 
 export interface MasterOptions {
-  key: string;
+  /** Shared by all servers. Ignored when `serverKeys` is set. */
+  key?: string;
   port: number;
   host?: string;
   /** A server that sends no heartbeat for this long is dropped. */
@@ -14,6 +15,8 @@ export interface MasterOptions {
   requestsPerMinute?: number;
   /** Behind a reverse proxy every request comes from it, so read the caller from X-Forwarded-For. */
   trustProxy?: boolean;
+  /** One key per server id. When set, each server may only register itself. */
+  serverKeys?: Record<string, string>;
 }
 
 interface Registered extends ServerEntry {
@@ -22,10 +25,19 @@ interface Registered extends ServerEntry {
   seen: number;
 }
 
+/** IPv6 users own whole ranges, so they are counted by their /64. */
+export const rateKey = (address: string) =>
+  address.includes(":") && !address.startsWith("::ffff:") ? address.split(":").slice(0, 4).join(":") : address;
+
 const digest = (text: string) => createHash("sha256").update(text).digest();
 
 export async function createMaster(options: MasterOptions) {
-  if (options.key.length < 16) throw new Error("the registration key must have at least 16 characters");
+  for (const key of [options.key, ...Object.values(options.serverKeys ?? {})]) {
+    if (key !== undefined && key.length < 16) {
+      throw new Error("a registration key must have at least 16 characters");
+    }
+  }
+  if (!options.key && !options.serverKeys) throw new Error("set a registration key");
   const ttl = options.ttlMs ?? 30_000;
   const limit = options.requestsPerMinute ?? 120;
   const servers = new Map<string, Registered>();
@@ -61,12 +73,15 @@ export async function createMaster(options: MasterOptions) {
     const forwarded = options.trustProxy
       ? String(request.headers["x-forwarded-for"] ?? "").split(",").at(-1)!.trim()
       : "";
-    const address = forwarded || (request.socket.remoteAddress ?? "");
+    const address = rateKey(forwarded || (request.socket.remoteAddress ?? ""));
+    // A flood of addresses must not grow this without limit.
+    if (hits.size >= 10_000 && !hits.has(address)) return reply(response, 429);
     const count = (hits.get(address) ?? 0) + 1;
     hits.set(address, count);
+    // Checked before the key, so guessing is throttled too.
+    if (count > limit) return reply(response, 429);
 
     if (request.method === "GET") {
-      if (count > limit) return reply(response, 429);
       expire();
       // Games call this from their own origin. The list is public and uses no credentials.
       response.setHeader("access-control-allow-origin", "*");
@@ -79,10 +94,12 @@ export async function createMaster(options: MasterOptions) {
     }
     if (request.method !== "POST") return reply(response, 405);
 
-    const token = request.headers.authorization?.replace(/^Bearer /, "") ?? "";
-    if (!timingSafeEqual(digest(token), digest(options.key))) {
-      return reply(response, count > limit ? 429 : 401);
-    }
+    const token = digest(request.headers.authorization?.replace(/^Bearer /, "") ?? "");
+    const matches = (key: string | undefined) => key !== undefined && timingSafeEqual(token, digest(key));
+    const known = options.serverKeys
+      ? Object.values(options.serverKeys).some(matches)
+      : matches(options.key);
+    if (!known) return reply(response, 401);
     let body: { game?: unknown; version?: unknown };
     try {
       body = await readBody(request);
@@ -91,6 +108,9 @@ export async function createMaster(options: MasterOptions) {
     }
     const entry = parseServerEntry(body);
     if (!entry || !isId(body.game) || !isId(body.version)) return reply(response, 400);
+    if (options.serverKeys && !(Object.hasOwn(options.serverKeys, entry.id) && matches(options.serverKeys[entry.id]))) {
+      return reply(response, 403);
+    }
     expire();
     const key = `${body.game}/${body.version}/${entry.id}`;
     if (!servers.has(key) && servers.size >= (options.maxServers ?? 500)) return reply(response, 503);

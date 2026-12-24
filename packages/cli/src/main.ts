@@ -8,6 +8,7 @@ import { dev } from "./commands/dev.ts";
 import { newProject } from "./commands/new.ts";
 import { cliForEngine, gseHome, hostBinary, installVersion, installedVersions, newestAvailable, version } from "./adapters/install.ts";
 import { loadManifest, MANIFEST, syncPackages } from "./adapters/project.ts";
+import { compareVersions } from "./core/semver.ts";
 import { readJson } from "./adapters/fs.ts";
 
 const HELP = `gse ${version}
@@ -43,7 +44,8 @@ async function update(dir: string): Promise<void> {
   const path = join(dir, MANIFEST);
   if (!existsSync(path)) return;
   const manifest = await loadManifest(dir);
-  if (manifest.engine === newest) return console.log("This project is up to date.");
+  // Never move a project backwards, e.g. when offline or behind the project's version.
+  if (compareVersions(newest, manifest.engine) <= 0) return console.log("This project is up to date.");
   const text = await readFile(path, "utf8");
   await writeFile(path, text.replace(/("engine"\s*:\s*")[^"]*(")/, `$1${newest}$2`));
   console.log(`Project moved from ${manifest.engine} to ${newest}. Run "gse sync", reinstall dependencies and test it.`);

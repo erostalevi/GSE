@@ -13,10 +13,16 @@ pub struct Storage {
 
 impl Storage {
     pub fn open(path: PathBuf) -> Storage {
-        let values = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        let values = match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+                // Keep a damaged file for recovery instead of overwriting it on the next save.
+                let backup = path.with_extension("damaged");
+                eprintln!("gse-host: saved data is unreadable ({error}); kept as {}", backup.display());
+                let _ = std::fs::rename(&path, backup);
+                BTreeMap::new()
+            }),
+            Err(_) => BTreeMap::new(),
+        };
         Storage { path, values }
     }
 
@@ -56,7 +62,7 @@ impl Storage {
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir).map_err(io)?;
         }
-        let temp = self.path.with_extension("tmp");
+        let temp = self.path.with_extension(format!("tmp{}", std::process::id()));
         let bytes = serde_json::to_vec(&self.values).map_err(|e| e.to_string())?;
         std::fs::write(&temp, bytes).map_err(io)?;
         std::fs::rename(&temp, &self.path).map_err(io)
@@ -66,6 +72,14 @@ impl Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_a_damaged_file_instead_of_overwriting_it() {
+        let path = std::env::temp_dir().join(format!("gse-damaged-{}.json", std::process::id()));
+        std::fs::write(&path, b"{not json").unwrap();
+        Storage::open(path.clone()).set("a", "1").unwrap();
+        assert_eq!(std::fs::read(path.with_extension("damaged")).unwrap(), b"{not json");
+    }
 
     #[test]
     fn persists_values_and_enforces_limits() {

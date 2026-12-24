@@ -10,7 +10,20 @@ on:
 permissions:
   contents: read
 jobs:
+  test:
+    # Releases come from main only, and only when its tests pass.
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci && npm run build && npm test
+      - run: cargo test
+        working-directory: host
   host:
+    needs: test
     strategy:
       matrix:
         include:
@@ -19,8 +32,8 @@ jobs:
           - { os: windows-latest, target: x86_64-pc-windows-msvc, asset: gse-host-win32-x64.exe, file: gse-host.exe }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - run: node scripts/set-version.mjs "$VERSION"
@@ -32,7 +45,7 @@ jobs:
         working-directory: host
       - run: cp "host/target/${{ matrix.target }}/release/${{ matrix.file }}" "${{ matrix.asset }}"
         shell: bash
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.asset }}
           path: ${{ matrix.asset }}
@@ -42,11 +55,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: assets
           merge-multiple: true
@@ -70,5 +83,5 @@ jobs:
           git add package.json package-lock.json packages/*/package.json host/Cargo.toml host/checksums.json samples/*/manifest.gse.json
           git commit -m "Release $VERSION"
           git tag "v$VERSION"
-          git push origin HEAD:main "v$VERSION"
+          git push --atomic origin HEAD:main "v$VERSION"
           gh release create "v$VERSION" assets/* --title "GSE $VERSION" --generate-notes
