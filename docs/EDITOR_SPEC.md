@@ -173,23 +173,41 @@ effects go through `emit`). Studio labels each variable with its scope.
 
 ### 8.2 Events panel
 
-Lists what an object reacts to: `spawn`, `tick`, `touch`, `leave`, `interact`, `hit`,
-`destroy`, plus custom ones. Each event can run reusable functions from `code/shared/`,
+Lists what an object reacts to: the built in events below, plus custom ones. Each event can run reusable functions from `code/shared/`,
 with parameters as form fields and object references picked by clicking the target.
-"New handler" writes a typed stub; "Go to code" jumps to it. Levels (`start`, `win`),
+"New handler" writes a typed stub; "Go to code" jumps to it. Levels (`onStart`, `onWin`),
 animation frames and moves use the same panel.
 
 **What each object sends and receives.** The panel is built from the object's own code, so
 it shows that object's events rather than a fixed list.
 
 - **Receives:** a function named after a built in event, or `@on("unlock", "Unlock")` for
-  a custom one. Built in events are offered when the object can get them: `touch`, `leave`
-  and `hit` need a body or a fighter.
+  a custom one. Built in events are offered when the object can get them: `onTouch`, `onLeft`
+  and `onHit` need a body or a fighter.
 - **Sends:** declared as `@event("Door opened") const opened = signal();` and sent with
   `opened.emit(data)`. A misspelled name is listed as a problem. A plain `emit("creak")`
   also shows up, by its name.
 - A handler linked to a sent event on one object runs only when **that** object sends it.
   `@on("opened")` in code hears it from any object.
+
+**Built in events** (the value each function gets is in brackets):
+
+| Event | When | Offered to |
+|---|---|---|
+| `onLoad` | the object appears | all |
+| `onStart` | the level begins, after every `onLoad` | all |
+| `onTick` | every step, 60 a second | all |
+| `onDestroy` | it is removed | all |
+| `onWin(player)` | someone wins, or a script calls `level.win(player)` | all |
+| `onTouch(other)`, `onLeft(other)` | another object starts or stops overlapping | objects with a body |
+| `onUse(player)` | a player presses use (E, right Shift, pad Y) on it | objects with a body |
+| `onHit(info)` | it is struck or damaged | objects with a body |
+| `onLand`, `onBump(side)` | it lands, or runs into a wall | moving objects |
+| `onJump`, `onAttack(move)`, `onStrike(target)`, `onKnockout(stocks)` | a fighter jumps, attacks, lands a hit, loses a stock | fighters |
+| `onAnimationEnd(clip)` | a clip that plays once finishes | objects with a sheet |
+| `onOutOfBounds` | it leaves the level | non fighters with a body |
+
+The level's own script gets `onLoad`, `onStart`, `onTick`, `onWin` and custom events.
 
 ### 8.3 Object code
 

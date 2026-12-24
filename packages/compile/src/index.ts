@@ -9,7 +9,10 @@
 import { stripTypeScriptTypes } from "node:module";
 import ts from "ts-parser";
 
-export const EVENTS = ["spawn", "tick", "touch", "leave", "interact", "hit", "destroy", "start", "win"] as const;
+export const EVENTS = [
+  "onLoad", "onStart", "onTick", "onDestroy", "onTouch", "onLeft", "onUse", "onHit", "onLand", "onBump",
+  "onJump", "onAttack", "onStrike", "onKnockout", "onWin", "onAnimationEnd", "onOutOfBounds",
+] as const;
 export const SCOPES = ["Object", "Type", "Group", "Player", "Scene", "Global"] as const;
 export type Scope = (typeof SCOPES)[number];
 
@@ -408,8 +411,9 @@ export function compile(source: string, file: string): Compiled {
     if ((EVENTS as readonly string[]).includes(info.name) || info.exported || info.on.length || info.every) continue;
     const meant = EVENTS.find((event) => near(info.name, event));
     const called = new RegExp(`\\b${info.name}\\b`, "g");
-    if (meant && (source.match(called)?.length ?? 0) < 2) {
-      problems.push({ file, line: info.line, column: 1, severity: "warning", message: `"${info.name}" is never called. Did you mean "${meant}"?` });
+    if ((meant || /^on[A-Z]/.test(info.name)) && (source.match(called)?.length ?? 0) < 2) {
+      const hint = meant ? ` Did you mean "${meant}"?` : " There is no such event.";
+      problems.push({ file, line: info.line, column: 1, severity: "warning", message: `"${info.name}" is never called.${hint}` });
     }
   }
 

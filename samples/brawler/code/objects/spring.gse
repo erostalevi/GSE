@@ -8,7 +8,7 @@ const bounced = signal();
 @watch("Bounces")
 let bounces = 0;
 
-function touch(other) {
+function onTouch(other) {
   other.vy = -POWER;
   bounces++;
   bounced.emit();

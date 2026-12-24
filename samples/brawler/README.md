@@ -9,6 +9,7 @@ off the arena. Three stocks each.
 | Jump (twice) | Space | / |
 | Attack (with a direction) | F or click | . |
 | Dash | G or Shift | , |
+| Use | E | Right Shift |
 
 P pause · O one step · [ ] rewind and forward (hold dash for a second at a time) · B boxes ·
 R restart · M mute. Gamepad: A jump, X attack, B dash.

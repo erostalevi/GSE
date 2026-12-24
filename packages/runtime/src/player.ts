@@ -121,9 +121,9 @@ export async function runGame(files: GameFiles) {
 
   const input = createInput({
     left0: ["KeyA", "PadLeft"], right0: ["KeyD", "PadRight"], up0: ["KeyW", "PadUp"], down0: ["KeyS", "PadDown"],
-    jump0: ["Space", "Pad0"], attack0: ["KeyF", "Mouse0", "Pad2"], dash0: ["KeyG", "ShiftLeft", "Pad1"],
+    jump0: ["Space", "Pad0"], attack0: ["KeyF", "Mouse0", "Pad2"], dash0: ["KeyG", "ShiftLeft", "Pad1"], use0: ["KeyE", "Pad3"],
     left1: ["ArrowLeft"], right1: ["ArrowRight"], up1: ["ArrowUp"], down1: ["ArrowDown"],
-    jump1: ["Slash"], attack1: ["Period"], dash1: ["Comma"],
+    jump1: ["Slash"], attack1: ["Period"], dash1: ["Comma"], use1: ["ShiftRight"],
     pause: ["KeyP"], step: ["KeyO"], back: ["BracketLeft"], forward: ["BracketRight"], boxes: ["KeyB"], restart: ["KeyR"], mute: ["KeyM"],
   });
 
@@ -152,7 +152,7 @@ export async function runGame(files: GameFiles) {
 
   function buttons(): Record<number, Buttons> {
     const read = (player: 0 | 1): Buttons =>
-      Object.fromEntries((["left", "right", "up", "down", "jump", "attack", "dash"] as const).map((b) => [b, input.isDown(`${b}${player}`) || input.wasPressed(`${b}${player}`)]));
+      Object.fromEntries((["left", "right", "up", "down", "jump", "attack", "dash", "use"] as const).map((b) => [b, input.isDown(`${b}${player}`) || input.wasPressed(`${b}${player}`)]));
     return { 0: read(0), 1: read(1) };
   }
 

@@ -14,7 +14,7 @@ test("each object gets its own values from one file", async () => {
   const script = await load(`
 let hits = 0; // each crate counts its own
 let list: number[] = [];
-function hit(amount: number) {
+function onHit(amount: number) {
   hits += amount;
   list.push(hits);
 }
@@ -24,7 +24,7 @@ function hit(amount: number) {
   const b = fresh();
   const call = (state: object, value: number) => {
     script.set(state);
-    script.functions.hit(value);
+    script.functions.onHit(value);
     Object.assign(state, script.get());
   };
   call(a, 1);
@@ -81,13 +81,13 @@ test("mistakes are reported where they are", () => {
   assert.match(messages("let a = 1;\n@shared(\"Nope\") let b = 0;")[0], /^2: @shared needs one of/);
   assert.match(messages("@tunable(\"x\") function f() {}")[0], /cannot be used on a function/);
   assert.match(messages("@sharde let a = 0;")[0], /unknown decorator/);
-  assert.match(messages("function touhc() {}")[0], /Did you mean "touch"/);
-  assert.match(messages("function tick() { document.title = 'x'; }")[0], /cannot touch the page/);
+  assert.match(messages("function onTouhc() {}")[0], /Did you mean "onTouch"/);
+  assert.match(messages("function onTick() { document.title = 'x'; }")[0], /cannot touch the page/);
   assert.match(messages("let self = 1;")[0], /built in/);
   assert.match(messages("hit();")[0], /outside a function/);
   assert.match(messages("enum A { b }")[0], /enum is not supported/);
   assert.match(messages("function (")[0], /^1: /);
-  assert.deepEqual(messages("function tick() { const o = { window: 1 }; o.window++; }"), []);
+  assert.deepEqual(messages("function onTick() { const o = { window: 1 }; o.window++; }"), []);
 });
 
 test("events a script sends and receives are declared for the editor", () => {
@@ -95,7 +95,7 @@ test("events a script sends and receives are declared for the editor", () => {
 const opened = signal<{ coins: number }>();
 const shut = signal();
 
-function touch() { opened.emit({ coins: 3 }); emit("creak"); }
+function onTouch() { opened.emit({ coins: 3 }); emit("creak"); }
 @on("unlock", "Unlock")
 function unlock() {}
 @on("button:jump")
@@ -107,10 +107,10 @@ function jump() {}
     { name: "opened", label: "Door opened", declared: true }, { name: "shut", label: "shut", declared: true },
     { name: "creak", label: "creak", declared: false },
   ]);
-  assert.deepEqual(meta.listens, [{ name: "touch", label: "touch", custom: false }, { name: "unlock", label: "Unlock", custom: true }]);
+  assert.deepEqual(meta.listens, [{ name: "onTouch", label: "onTouch", custom: false }, { name: "unlock", label: "Unlock", custom: true }]);
   assert.match(code, /const opened = __gse\.signal\("opened"\)/);
-  assert.match(compile("function tick() { opend.emit(); }", "a.gse").problems[0].message, /no event called "opend"/);
-  assert.match(compile("const hit = signal();", "a.gse").problems[0].message, /built in event/);
+  assert.match(compile("function onTick() { opend.emit(); }", "a.gse").problems[0].message, /no event called "opend"/);
+  assert.match(compile("const onHit = signal();", "a.gse").problems[0].message, /built in event/);
 });
 
 test("handler parameters come from the function", () => {

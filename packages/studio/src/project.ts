@@ -41,19 +41,32 @@ export function kindOf(path: string): FileKind {
   throw new StudioError(`not a file Studio can use: ${path}`, 403);
 }
 
-/**
- * What an object's Events panel shows: the events it can receive and the ones it sends.
- * Only events the engine really sends are offered; interact, start and win are not yet.
- */
-export function eventsOf(
-  body: "none" | "sensor" | "dynamic",
-  fighter: boolean,
-  scripts: ScriptMeta[],
-  links: readonly string[] = [],
-) {
-  const builtIn = ["spawn", "tick", ...(body !== "none" || fighter ? ["touch", "leave", "hit"] : []), "destroy"];
-  // Fighters move and can be struck whatever their body says.
-  const listens = new Map(builtIn.map((name) => [name, { name, label: name, custom: false, handled: false }]));
+/** The values each built in event hands to its function. */
+const PARAMETERS: Partial<Record<(typeof EVENTS)[number], string>> = {
+  onTouch: "other", onLeft: "other", onUse: "player", onHit: "info", onBump: "side", onAttack: "move",
+  onStrike: "target", onKnockout: "stocks", onWin: "player", onAnimationEnd: "clip",
+};
+
+/** Which built in events an object can get. */
+export function builtInEvents(type: { body: "none" | "sensor" | "dynamic"; fighter?: string; sheet?: string }) {
+  const fighter = !!type.fighter;
+  const solid = fighter || type.body !== "none";
+  const moving = fighter || type.body === "dynamic";
+  const never = new Set<string>([
+    ...(solid ? [] : ["onTouch", "onLeft", "onUse", "onHit"]),
+    ...(moving ? [] : ["onLand", "onBump"]),
+    ...(fighter ? ["onOutOfBounds"] : ["onJump", "onAttack", "onStrike", "onKnockout"]),
+    ...(solid ? [] : ["onOutOfBounds"]),
+    ...(type.sheet ? [] : ["onAnimationEnd"]),
+  ]);
+  return EVENTS.filter((name) => !never.has(name));
+}
+
+/** What an object's Events panel shows: the events it can receive and the ones it sends. */
+export function eventsOf(type: Parameters<typeof builtInEvents>[0], scripts: ScriptMeta[], links: readonly string[] = []) {
+  const listens = new Map<string, { name: string; label: string; custom: boolean; handled: boolean }>(
+    builtInEvents(type).map((name) => [name, { name, label: name, custom: false, handled: false }]),
+  );
   for (const item of scripts.flatMap((s) => s.listens)) {
     const known = listens.get(item.name);
     if (known) known.handled = true;
@@ -192,12 +205,12 @@ export async function openProject(root: string) {
       if (!path.startsWith("objects/")) continue;
       const type = value as ReturnType<typeof parseObjectType>;
       const name = path.slice("objects/".length, -".object.json".length);
-      events[name] = eventsOf(type.body, !!type.fighter, metaOf(type.code), Object.keys(type.events ?? {}));
+      events[name] = eventsOf(type, metaOf(type.code), Object.keys(type.events ?? {}));
       for (const [levelPath, level] of data) {
         if (!levelPath.startsWith("levels/")) continue;
         for (const object of (level as ReturnType<typeof parseLevel>).objects) {
           if (object.type !== name || (!object.code && !object.events)) continue;
-          events[`${levelPath.slice("levels/".length, -".level.json".length)}/${object.id}`] = eventsOf(type.body, !!type.fighter,
+          events[`${levelPath.slice("levels/".length, -".level.json".length)}/${object.id}`] = eventsOf(type,
             [...metaOf(type.code), ...metaOf(object.code)], Object.keys({ ...type.events, ...object.events }));
         }
       }
@@ -214,14 +227,15 @@ export async function openProject(root: string) {
     const name = byType ? target.type : target.id;
     if (!SEGMENT.test(name)) throw new StudioError("bad name");
     const holder = byType ? `objects/${target.type}.object.json` : `levels/${target.level}.level.json`;
-    const data = JSON.parse((await read(holder)).toString("utf8")) as { code?: string; objects?: { id: string; code?: string }[] };
+    const data = JSON.parse((await read(holder)).toString("utf8")) as { code?: string; objects?: { id: string; type: string; code?: string }[] };
     const item = byType ? data : data.objects?.find((o) => o.id === target.id);
     if (!item) throw new StudioError(`there is no object ${name}`, 404);
     const code = item.code ?? `objects/${name.replaceAll(" ", "-")}`;
     const path = `code/${code}.gse`;
     if (!(await stat(await locate(path)).catch(() => null))) {
-      const events = EVENTS.filter((e) => e !== "start" && e !== "win");
-      const stubs = events.map((e) => `function ${e}(${["touch", "leave", "interact"].includes(e) ? "other" : e === "hit" ? "info" : ""}) {}`);
+      const typeName = byType ? target.type : (item as { type: string }).type;
+      const type = parseObjectType(JSON.parse((await read(`objects/${typeName}.object.json`)).toString("utf8")));
+      const stubs = builtInEvents(type).map((e) => `function ${e}(${PARAMETERS[e] ?? ""}) {}`);
       await write(path, `// What ${name} does. Delete any event you do not need.\n\n${stubs.join("\n\n")}\n`);
     }
     item.code = code;

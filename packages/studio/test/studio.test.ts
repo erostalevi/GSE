@@ -28,8 +28,8 @@ test("the brawler has no problems", async () => {
 test("each object lists the events it can receive and the ones it sends", async () => {
   const { events } = await (await openProject(await copy())).overview();
   assert.deepEqual(events.spring.emits, [{ name: "bounced", label: "Bounced", declared: true }]);
-  assert.deepEqual(events.spring.listens.filter((e) => e.handled).map((e) => e.name), ["touch"]);
-  assert.deepEqual(events.hero.listens.map((e) => e.name), ["spawn", "tick", "touch", "leave", "hit", "destroy"]);
+  assert.deepEqual(events.spring.listens.filter((e) => e.handled).map((e) => e.name), ["onTouch"]);
+  assert.deepEqual(events.hero.listens.map((e) => e.name), ["onLoad", "onStart", "onTick", "onDestroy", "onTouch", "onLeft", "onUse", "onHit", "onLand", "onBump", "onJump", "onAttack", "onStrike", "onKnockout", "onWin", "onAnimationEnd"]);
 });
 
 test("only game files can be read or written, and data is checked", async () => {
@@ -50,11 +50,11 @@ test("add object code creates stubs, links them and keeps an existing file", asy
   const path = await project.addObjectCode({ level: "arena", id: "spring-1" });
   assert.equal(path, "code/objects/spring-1.gse");
   const source = (await project.read(path)).toString();
-  assert.match(source, /function touch\(other\) \{\}/);
+  assert.match(source, /function onTouch\(other\) \{\}/);
   assert.match((await readFile(join(dir, "levels/arena.level.json"), "utf8")), /"code":"objects\/spring-1"/);
-  await project.write(path, "function spawn() {}\n");
+  await project.write(path, "function onLoad() {}\n");
   await project.addObjectCode({ level: "arena", id: "spring-1" });
-  assert.equal((await project.read(path)).toString(), "function spawn() {}\n");
+  assert.equal((await project.read(path)).toString(), "function onLoad() {}\n");
   assert.deepEqual((await project.overview()).problems, []);
 });
 

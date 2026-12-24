@@ -47,8 +47,9 @@ flowchart LR
 `signal()` declares a sent event; the compiler records `emits` and `listens`, and the
 service's project overview returns them per object type and per placed object (`events`).
 
-Not done: `interact`, `start` and `win` are in the spec but the engine does not send them
-yet (level code is not run either), so they are not offered.
+Built in events are named `onLoad`, `onTouch`, `onHit` and so on (table in EDITOR_SPEC.md
+section 8). All are sent by the engine, including level scripts. Not yet: animation frame
+events, and moves' own `onHit`.
 
 ## Security (OWASP)
 
@@ -67,7 +68,7 @@ Known gaps:
 
 ## Tests
 
-- `npm test`: 70 pass (compiler, world, formats, Studio service, existing suites).
+- `npm test`: 73 pass (compiler, world, formats, Studio service, existing suites).
 - `cargo test` in `host/`: 15 pass.
 - `samples/brawler`: 3 tests, type check and build pass; played in a browser (spring block,
   pause, hit boxes, watched value). Hits and knockouts are covered by tests only.
