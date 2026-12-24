@@ -136,7 +136,7 @@ let hits = 0; // each crate counts its own
 @shared("Scene")
 let broken = 0; // one count for the whole level
 
-function hit(attack) {
+function onHit(attack) {
   hits++;
   shake(self);
   if (hits >= 3) {
