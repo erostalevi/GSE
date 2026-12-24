@@ -92,6 +92,15 @@ fn origin(url: &str) -> Option<&str> {
     Some(&url[..end])
 }
 
+/// Where the window may go. Studio also frames the game it is editing, served from
+/// another port on this machine.
+fn may_navigate(to: &str, app_origin: &str, local_frames: bool) -> bool {
+    to == "about:blank"
+        || origin(to) == Some(app_origin)
+        || (local_frames
+            && origin(to).and_then(|o| o.strip_prefix("http://127.0.0.1:")).is_some_and(|port| port.parse::<u16>().is_ok()))
+}
+
 pub fn run(config: HostConfig, source: Source) -> Result<(), String> {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -153,13 +162,14 @@ pub fn run(config: HostConfig, source: Source) -> Result<(), String> {
     let camera = config.allows("camera");
     let microphone = config.allows("microphone");
     let nav_origin = app_origin.clone();
+    let local_frames = config.local_frames && matches!(source, Source::Url(_));
     let ipc_origin = app_origin.clone();
 
     let mut webview = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_initialization_script_for_main_only(script, true)
         .with_devtools(config.devtools)
         .with_autoplay(true)
-        .with_navigation_handler(move |to| origin(&to) == Some(nav_origin.as_str()) || to == "about:blank")
+        .with_navigation_handler(move |to| may_navigate(&to, &nav_origin, local_frames))
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
         .with_download_started_handler(|_, _| false)
         .with_permission_handler(move |kind| match kind {
@@ -348,6 +358,16 @@ fn content_type(name: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_studio_may_frame_other_local_ports() {
+        let app = "http://127.0.0.1:5000";
+        assert!(super::may_navigate("http://127.0.0.1:5000/x", app, false));
+        assert!(!super::may_navigate("http://127.0.0.1:6000/", app, false));
+        assert!(super::may_navigate("http://127.0.0.1:6000/", app, true));
+        assert!(!super::may_navigate("http://127.0.0.1:6000@evil.example/", app, true));
+        assert!(!super::may_navigate("https://evil.example/", app, true));
+    }
+
     use super::*;
 
     #[test]

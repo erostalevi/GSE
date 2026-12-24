@@ -6,7 +6,7 @@ if (!/^\d+\.\d+\.\d+$/.test(version ?? "")) {
   console.error("usage: node scripts/set-version.mjs <major.minor.patch>");
   process.exit(1);
 }
-const files = ["package.json", ...["schema", "runtime", "net", "cli"].map((p) => `packages/${p}/package.json`)];
+const files = ["package.json", ...["schema", "runtime", "net", "compile", "cli"].map((p) => `packages/${p}/package.json`)];
 for (const file of files) {
   const pkg = JSON.parse(readFileSync(file, "utf8"));
   pkg.version = version;

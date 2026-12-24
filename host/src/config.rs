@@ -19,6 +19,9 @@ pub struct HostConfig {
     /// Where the window opens; `gse dev` uses it to put player windows side by side.
     #[serde(default)]
     pub position: Option<(f64, f64)>,
+    /// Lets the window frame pages from other ports on this machine; used by GSE Studio.
+    #[serde(default)]
+    pub local_frames: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -87,6 +90,7 @@ pub mod tests {
             multiplayer: None,
             devtools: false,
             position: None,
+            local_frames: false,
         }
     }
 

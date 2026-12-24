@@ -1,0 +1,12 @@
+{
+  "name": "@gse/studio",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": { ".": "./dist/index.js" },
+  "files": ["dist"],
+  "scripts": { "build": "tsc -p ." },
+  "dependencies": {
+    "@gse/compile": "0.1.0",
+    "@gse/runtime": "0.1.0"
+  }
+}

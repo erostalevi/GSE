@@ -1,0 +1,201 @@
+/**
+ * The operations Studio performs on a game folder. No HTTP here. Only game data can be
+ * changed: never package.json, build settings or source outside `code/`.
+ */
+import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, join, sep } from "node:path";
+import { compile, EVENTS, setTunable, type Problem } from "@gse/compile";
+import { parseEffects, parseFighter, parseLevel, parseObjectType, parseSheet, stringify } from "@gse/runtime/formats";
+
+export const MAX_BYTES = 8 * 1024 * 1024;
+
+const DATA = [
+  { folder: "levels", suffix: ".level.json", parse: parseLevel },
+  { folder: "objects", suffix: ".object.json", parse: parseObjectType },
+  { folder: "fighters", suffix: ".fighter.json", parse: parseFighter },
+  { folder: "sheets", suffix: ".sheet.json", parse: parseSheet },
+  { folder: "fx", suffix: ".fx.json", parse: parseEffects },
+] as const;
+const ASSET = /\.(png|jpg|jpeg|wav|ogg|mp3|xml|txt)$/i;
+/** Names start with a letter or digit, so there are no hidden files or `..`. */
+const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9 _.-]*$/;
+
+export class StudioError extends Error {
+  readonly status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export type FileKind = "data" | "code" | "asset";
+
+export function kindOf(path: string): FileKind {
+  const parts = path.split("/");
+  if (path.length > 200 || parts.length < 2 || !parts.every((part) => SEGMENT.test(part))) {
+    throw new StudioError(`not a file Studio can use: ${path}`, 403);
+  }
+  if (DATA.some((d) => parts[0] === d.folder && path.endsWith(d.suffix))) return "data";
+  if (parts[0] === "code" && path.endsWith(".gse")) return "code";
+  if (parts[0] === "assets" && ASSET.test(path)) return "asset";
+  throw new StudioError(`not a file Studio can use: ${path}`, 403);
+}
+
+export async function openProject(root: string) {
+  const base = await realpath(root);
+
+  /** The full path, refusing anything that leaves the project through a link. */
+  async function locate(path: string): Promise<string> {
+    kindOf(path);
+    const full = join(base, ...path.split("/"));
+    let existing = full;
+    for (;;) {
+      try {
+        const real = await realpath(existing);
+        if (real !== base && !real.startsWith(base + sep)) throw new StudioError(`${path} points outside the project`, 403);
+        return full;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        existing = dirname(existing);
+      }
+    }
+  }
+
+  async function read(path: string): Promise<Buffer> {
+    const full = await locate(path);
+    const info = await stat(full).catch(() => null);
+    if (!info?.isFile()) throw new StudioError(`there is no file ${path}`, 404);
+    if (info.size > MAX_BYTES) throw new StudioError(`${path} is too large`, 413);
+    return readFile(full);
+  }
+
+  async function write(path: string, content: Buffer | string): Promise<void> {
+    const full = await locate(path);
+    let data = content;
+    if (Buffer.byteLength(data) > MAX_BYTES) throw new StudioError(`${path} is too large`, 413);
+    if (kindOf(path) === "data") {
+      const format = DATA.find((d) => path.startsWith(`${d.folder}/`))!;
+      try {
+        const value = JSON.parse(String(content)) as unknown;
+        format.parse(value, path);
+        data = stringify(value) + "\n";
+      } catch (error) {
+        throw new StudioError((error as Error).message);
+      }
+    }
+    await mkdir(dirname(full), { recursive: true });
+    // Write beside and rename, so a crash cannot leave half a file.
+    const temporary = `${full}.saving`;
+    await writeFile(temporary, data, { flag: "w" });
+    await rename(temporary, full);
+  }
+
+  async function remove(path: string): Promise<void> {
+    await rm(await locate(path), { force: true });
+  }
+
+  async function walk(folder: string, depth = 0): Promise<string[]> {
+    const entries = await readdir(join(base, folder), { withFileTypes: true }).catch(() => []);
+    const out: string[] = [];
+    for (const entry of entries) {
+      if (!SEGMENT.test(entry.name)) continue;
+      const path = `${folder}/${entry.name}`;
+      if (entry.isDirectory() && depth < 6) out.push(...(await walk(path, depth + 1)));
+      else if (entry.isFile()) out.push(path);
+    }
+    return out;
+  }
+
+  async function files(): Promise<string[]> {
+    const all = (await Promise.all([...DATA.map((d) => d.folder), "code", "assets"].map((f) => walk(f)))).flat();
+    return all.filter((path) => {
+      try {
+        return !!kindOf(path);
+      } catch {
+        return false;
+      }
+    }).sort();
+  }
+
+  /** What scripts declare, and what is wrong anywhere in the project. */
+  async function overview() {
+    const list = await files();
+    const scripts: Record<string, ReturnType<typeof compile>["meta"]> = {};
+    const problems: Problem[] = [];
+    const note = (file: string, message: string, severity: Problem["severity"] = "error") =>
+      problems.push({ file, line: 1, column: 1, message, severity });
+    const data = new Map<string, unknown>();
+    for (const path of list) {
+      try {
+        const kind = kindOf(path);
+        if (kind === "code") {
+          const result = compile((await read(path)).toString("utf8"), path);
+          scripts[path] = result.meta;
+          problems.push(...result.problems);
+        } else if (kind === "data") {
+          const format = DATA.find((d) => path.startsWith(`${d.folder}/`))!;
+          data.set(path, format.parse(JSON.parse((await read(path)).toString("utf8")), path));
+        }
+      } catch (error) {
+        note(path, (error as Error).message);
+      }
+    }
+    // Links between files.
+    for (const [path, value] of data) {
+      const linked = value as { code?: string; events?: Record<string, { handler: string }[]>; objects?: typeof value[] };
+      for (const item of [linked, ...((linked.objects ?? []) as (typeof linked)[])]) {
+        if (item.code && !list.includes(`code/${item.code}.gse`)) note(path, `code/${item.code}.gse is missing`);
+        for (const link of Object.values(item.events ?? {}).flat()) {
+          const [file, name] = link.handler.split(".");
+          if (!scripts[`code/shared/${file}.gse`]?.functions.some((f) => f.name === name)) note(path, `the handler "${link.handler}" does not exist`);
+        }
+      }
+      if (path.startsWith("levels/")) {
+        for (const object of (value as ReturnType<typeof parseLevel>).objects) {
+          if (!list.includes(`objects/${object.type}.object.json`)) note(path, `${object.id}: there is no object type "${object.type}"`);
+        }
+      }
+    }
+    return { files: list, scripts, problems };
+  }
+
+  /**
+   * "Add object code": a script with a stub for every event, linked to one object of a
+   * level or to every object of a type. An existing script is kept and linked again.
+   */
+  async function addObjectCode(target: { type: string } | { level: string; id: string }): Promise<string> {
+    const byType = "type" in target;
+    const name = byType ? target.type : target.id;
+    if (!SEGMENT.test(name)) throw new StudioError("bad name");
+    const holder = byType ? `objects/${target.type}.object.json` : `levels/${target.level}.level.json`;
+    const data = JSON.parse((await read(holder)).toString("utf8")) as { code?: string; objects?: { id: string; code?: string }[] };
+    const item = byType ? data : data.objects?.find((o) => o.id === target.id);
+    if (!item) throw new StudioError(`there is no object ${name}`, 404);
+    const code = item.code ?? `objects/${name.replaceAll(" ", "-")}`;
+    const path = `code/${code}.gse`;
+    if (!(await stat(await locate(path)).catch(() => null))) {
+      const events = EVENTS.filter((e) => e !== "start" && e !== "win");
+      const stubs = events.map((e) => `function ${e}(${["touch", "leave", "interact"].includes(e) ? "other" : e === "hit" ? "info" : ""}) {}`);
+      await write(path, `// What ${name} does. Delete any event you do not need.\n\n${stubs.join("\n\n")}\n`);
+    }
+    item.code = code;
+    await write(holder, JSON.stringify(data));
+    return path;
+  }
+
+  async function tune(path: string, name: string, value: unknown): Promise<void> {
+    if (kindOf(path) !== "code") throw new StudioError("only scripts have tunable values");
+    const source = (await read(path)).toString("utf8");
+    let next: string;
+    try {
+      next = setTunable(source, path, name, value);
+    } catch (error) {
+      throw new StudioError((error as Error).message);
+    }
+    await write(path, next);
+  }
+
+  return { root: base, read, write, remove, files, overview, addObjectCode, tune };
+}
+
+export type Project = Awaited<ReturnType<typeof openProject>>;

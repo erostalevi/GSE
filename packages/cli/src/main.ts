@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { bundle, type Target } from "./commands/bundle.ts";
 import { dev } from "./commands/dev.ts";
@@ -16,6 +16,7 @@ const HELP = `gse ${version}
   gse new [name]     create a project (--yes, --template, --language, --pm, --pace, ...)
   gse dev            run the game in a window with live reload (--players N)
   gse bundle         build the app (--target mac|win, repeatable; --arch x64|arm64)
+  gse studio [dir]   edit the game in GSE Studio (--no-window prints the address)
   gse sync           put the project's GSE libraries in place
   gse update         install the newest GSE and move this project to it
   gse doctor         check this machine
@@ -78,6 +79,7 @@ async function main(): Promise<void> {
       help: { type: "boolean", short: "h" },
       "no-install": { type: "boolean" },
       "no-git": { type: "boolean" },
+      "no-window": { type: "boolean" },
       players: { type: "string" },
       target: { type: "string", multiple: true },
       arch: { type: "string" },
@@ -110,6 +112,13 @@ async function main(): Promise<void> {
         mac: arch ?? (process.platform === "darwin" ? process.arch : "arm64"),
         win: arch ?? "x64",
       });
+    }
+    case "studio": {
+      const folder = resolve(argument ?? dir);
+      if (!existsSync(join(folder, MANIFEST))) throw new Error(`${folder} is not a GSE project`);
+      // Loaded only here: the script compiler is large.
+      const { studio } = await import("./commands/studio.ts");
+      return studio(folder, !values["no-window"]);
     }
     case "sync": {
       if (await delegate(dir)) return;

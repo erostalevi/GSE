@@ -18,6 +18,8 @@ export interface HostConfig {
   csp?: string;
   multiplayer?: { master: string; allowCustomServer: boolean };
   devtools: boolean;
+  /** Lets the window frame pages from other ports on this machine; Studio only. */
+  localFrames?: boolean;
   position?: [number, number];
 }
 

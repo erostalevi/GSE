@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import { cp, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
+import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { openProject } from "../src/project.ts";
+import { startStudio } from "../src/server.ts";
+
+const sample = join(import.meta.dirname, "../../../samples/brawler");
+
+async function copy() {
+  const dir = await mkdtemp(join(tmpdir(), "gse-studio-"));
+  for (const folder of ["levels", "objects", "fighters", "sheets", "fx", "code", "assets"]) {
+    await cp(join(sample, folder), join(dir, folder), { recursive: true });
+  }
+  await writeFile(join(dir, "package.json"), "{}");
+  return dir;
+}
+
+test("the brawler has no problems", async () => {
+  const project = await openProject(await copy());
+  const { problems, files } = await project.overview();
+  assert.deepEqual(problems, []);
+  assert.ok(files.includes("levels/arena.level.json"));
+});
+
+test("only game files can be read or written, and data is checked", async () => {
+  const dir = await copy();
+  const project = await openProject(dir);
+  for (const path of ["package.json", "../x.gse", "code/../package.json", "src/main.ts", "assets/a.html", "code/.env.gse", "/etc/passwd", "levels/a.json"]) {
+    await assert.rejects(project.write(path, "{}"), /not a file Studio can use/, path);
+  }
+  const outside = await mkdtemp(join(tmpdir(), "gse-outside-"));
+  await symlink(outside, join(dir, "code/out"));
+  await assert.rejects(project.write("code/out/a.gse", ""), /outside the project/);
+  await assert.rejects(project.write("levels/bad.level.json", '{"format":1}'), /width/);
+});
+
+test("add object code creates stubs, links them and keeps an existing file", async () => {
+  const dir = await copy();
+  const project = await openProject(dir);
+  const path = await project.addObjectCode({ level: "arena", id: "spring-1" });
+  assert.equal(path, "code/objects/spring-1.gse");
+  const source = (await project.read(path)).toString();
+  assert.match(source, /function touch\(other\) \{\}/);
+  assert.match((await readFile(join(dir, "levels/arena.level.json"), "utf8")), /"code":"objects\/spring-1"/);
+  await project.write(path, "function spawn() {}\n");
+  await project.addObjectCode({ level: "arena", id: "spring-1" });
+  assert.equal((await project.read(path)).toString(), "function spawn() {}\n");
+  assert.deepEqual((await project.overview()).problems, []);
+});
+
+test("saving a tuned value edits the script", async () => {
+  const project = await openProject(await copy());
+  await project.tune("code/objects/spring.gse", "POWER", 500);
+  assert.match((await project.read("code/objects/spring.gse")).toString(), /const POWER = 500;/);
+});
+
+test("the service needs the token, its own origin and its own host name", async () => {
+  const dir = await copy();
+  let trusted = false;
+  let started = 0;
+  const studio = await startStudio({
+    root: dir, ui: join(dir, "assets"),
+    trusted: async () => trusted,
+    trust: async () => void (trusted = true),
+    play: async () => (started++, { url: "http://127.0.0.1:1/", stop() {} }),
+  });
+  try {
+    const call = (path: string, headers: Record<string, string> = {}, method = "GET") => fetch(studio.origin + path, { method, headers });
+    assert.equal((await call("/api/project")).status, 403);
+    assert.equal((await call("/api/session", { origin: studio.origin, "x-gse-token": "0".repeat(64) }, "POST")).status, 403);
+    assert.equal((await call("/api/session", { origin: "http://127.0.0.1:1", "x-gse-token": studio.token }, "POST")).status, 403);
+    const session = await call("/api/session", { origin: studio.origin, "x-gse-token": studio.token }, "POST");
+    const cookie = session.headers.get("set-cookie")!.split(";")[0];
+    assert.match(session.headers.get("set-cookie")!, /HttpOnly; SameSite=Strict/);
+    assert.equal((await call("/api/project", { cookie })).status, 200);
+    assert.equal((await call("/api/file?path=package.json", { cookie })).status, 403);
+    assert.equal((await call("/api/play", { cookie, origin: "http://127.0.0.1:1" }, "POST")).status, 403);
+    assert.equal((await call("/api/play", { cookie, origin: studio.origin }, "POST")).status, 409);
+    assert.equal(started, 0, "nothing runs before the project is trusted");
+    await call("/api/trust", { cookie, origin: studio.origin }, "POST");
+    assert.equal((await call("/api/play", { cookie, origin: studio.origin }, "POST")).status, 200);
+    const status = await new Promise<number>((resolve) =>
+      request(`${studio.origin}/api/project`, { headers: { host: "evil.example", cookie } }, (r) => (r.resume(), resolve(r.statusCode!))).end());
+    assert.equal(status, 403);
+  } finally {
+    await studio.close();
+  }
+});
