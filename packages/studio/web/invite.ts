@@ -14,7 +14,7 @@ export interface Peer {
 
 interface Status {
   invites: { id: string; name: string; code: boolean; expires: number; online: boolean }[];
-  held: { invite: string; path: string; by: string; content: string; current: string }[];
+  held: { invite: string; path: string; by: string; content: string; current: string; version: string }[];
   peers: Peer[];
 }
 
@@ -65,8 +65,8 @@ function draw(app: App) {
         h("div", {}, h("h2", {}, "Now"), h("pre", {}, change.current || "(new file)")),
         h("div", {}, h("h2", {}, `${change.by}'s version`), h("pre", {}, change.content))),
       h("div", { class: "row" },
-        h("button", { class: "primary", onClick: () => void act(app, "review", { invite: change.invite, path: change.path, accept: true }) }, "Accept"),
-        h("button", { class: "outline", onClick: () => void act(app, "review", { invite: change.invite, path: change.path, accept: false }) }, "Reject"))))),
+        h("button", { class: "primary", onClick: () => void act(app, "review", { invite: change.invite, path: change.path, version: change.version, accept: true }) }, "Accept"),
+        h("button", { class: "outline", onClick: () => void act(app, "review", { invite: change.invite, path: change.path, version: change.version, accept: false }) }, "Reject"))))),
     h("div", { class: "row" }, h("span", { class: "grow" }), h("button", { class: "outline", onClick: () => dialog!.close() }, "Close"))));
 }
 

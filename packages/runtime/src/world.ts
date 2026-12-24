@@ -194,7 +194,7 @@ export function createWorld(options: WorldOptions) {
   let inputs: Record<number, Buttons> = {};
   let queue: (() => void)[] = [];
   const instances = new Map<string, ScriptInstance | null>();
-  const locals = new Map<string, unknown>();
+  let locals = new Map<string, unknown>();
   const handles = new WeakMap<WorldObject, Handle>();
   let running: { object: WorldObject; script: string } | null = null;
 
@@ -237,8 +237,34 @@ export function createWorld(options: WorldOptions) {
   const handle = (object: WorldObject) => {
     let found = handles.get(object);
     if (!found) handles.set(object, (found = makeHandle(object)));
+    ids.set(found, object.id);
     return found;
   };
+
+  // A script may keep an object in a variable. State is plain data, so it holds the id.
+  const ids = new WeakMap<object, string>();
+  const plainRecord = (v: object) => Object.getPrototypeOf(v) === Object.prototype;
+  /** Returns the same value when there was nothing to replace, so shared values stay shared. */
+  function swap(value: unknown, replace: (v: object) => { with: unknown } | null, depth = 0): unknown {
+    if (typeof value !== "object" || value === null || depth > 6) return value;
+    const found = replace(value);
+    if (found) return found.with;
+    if (!Array.isArray(value) && !plainRecord(value)) return value;
+    let changed = false;
+    const entries = Object.entries(value).map(([key, item]) => {
+      const next = swap(item, replace, depth + 1);
+      changed ||= next !== item;
+      return [key, next] as const;
+    });
+    if (!changed) return value;
+    return Array.isArray(value) ? entries.map(([, item]) => item) : Object.fromEntries(entries);
+  }
+  const pack = (value: unknown) => swap(value, (v) => (ids.has(v) ? { with: { $object: ids.get(v) } } : null));
+  const unpack = (value: unknown) => swap(value, (v) => {
+    if (!("$object" in v)) return null;
+    const found = find(String(v.$object));
+    return { with: found ? handle(found) : null };
+  });
 
   const emit = (name: string, data?: unknown) => {
     const at = (data ?? running?.object) as { x?: number; y?: number } | undefined;
@@ -353,12 +379,12 @@ export function createWorld(options: WorldOptions) {
         const local = v.local ? `${object.id}:${script}:${v.name}` : null;
         if (local !== null) {
           if (!locals.has(local)) locals.set(local, instance.initial[v.name]());
-          values[v.name] = locals.get(local);
+          values[v.name] = unpack(locals.get(local));
         } else {
           const store = shared === null ? own : state.shared;
           const at = shared ?? v.name;
           if (!Object.hasOwn(store, at)) store[at] = instance.initial[v.name]();
-          values[v.name] = store[at];
+          values[v.name] = unpack(store[at]);
         }
       }
       instance.set(values);
@@ -368,9 +394,10 @@ export function createWorld(options: WorldOptions) {
         const after = instance.get();
         for (const v of variables) {
           const shared = slot(object, script, v);
-          if (v.local) locals.set(`${object.id}:${script}:${v.name}`, after[v.name]);
-          else if (shared === null) own[v.name] = after[v.name];
-          else state.shared[shared] = after[v.name];
+          const value = pack(after[v.name]);
+          if (v.local) locals.set(`${object.id}:${script}:${v.name}`, value);
+          else if (shared === null) own[v.name] = value;
+          else state.shared[shared] = value;
         }
       }
     } catch (error) {
@@ -795,7 +822,9 @@ export function createWorld(options: WorldOptions) {
     },
     /** A copy that can be put back with `restore`. */
     snapshot: () => structuredClone(state),
-    restore(saved: WorldState) {
+    /** `local` holds the `@local` values that go with this state, when one world serves several. */
+    restore(saved: WorldState, local?: Map<string, unknown>) {
+      if (local) locals = local;
       state = structuredClone(saved);
       queue = [];
     },

@@ -14,7 +14,7 @@ import { toBits, type Remote } from "./online.ts";
 import { applyPlayerLevel, toPlayerLevel, MAX_OBJECTS } from "./maker.ts";
 import { defaultStore } from "./save.ts";
 import { createScreen } from "./screen.ts";
-import { clipFrame, createWorld, TICKS, type Buttons, type Output, type ScriptModule, type WorldObject, type WorldState } from "./world.ts";
+import { clipFrame, createWorld, LEVEL, TICKS, type Buttons, type Output, type ScriptModule, type WorldObject, type WorldState } from "./world.ts";
 
 export interface GameFiles {
   /** `import.meta.glob` results, keyed by path: levels, objects, fighters, sheets, fx. */
@@ -126,7 +126,7 @@ export async function runGame(files: GameFiles) {
   // Put a match back after a code change reloaded the page.
   try {
     const kept = JSON.parse(sessionStorage.getItem(STASH) ?? "null") as { level: string; state: WorldState } | null;
-    if (kept?.level === levelName && kept.state.objects.every((o) => types[o.type])) world.restore(kept.state);
+    if (kept?.level === levelName && kept.state.objects.every((o) => o.type === LEVEL || types[o.type])) world.restore(kept.state);
     sessionStorage.removeItem(STASH);
   } catch {
     // A stale or unreadable copy just means a fresh start.
@@ -187,6 +187,8 @@ export async function runGame(files: GameFiles) {
   }
 
   function restart() {
+    // What was earned so far carries into the new match.
+    Object.assign(saved, world.saved());
     world = make();
     history = [];
     cursor = -1;
@@ -417,7 +419,8 @@ export async function runGame(files: GameFiles) {
   let layers = drawLayers();
 
   function drawObject(object: WorldObject) {
-    if (!object.visible) return;
+    // The level's own script runs on an object with nothing to draw.
+    if (object.type === LEVEL || !object.visible) return;
     const sheet = sheets[types[object.type].sheet ?? ""];
     const x = object.x + object.w / 2;
     const y = object.y + object.h;
@@ -468,6 +471,13 @@ export async function runGame(files: GameFiles) {
     });
     context.fillStyle = "#fff";
     if (world.state.winner !== null) context.fillText(`Player ${world.state.winner + 1} wins  (R to play again)`, view.width / 2, view.height / 3);
+    const status = files.remote?.status?.();
+    if (status) {
+      const font = context.font;
+      context.font = "8px monospace";
+      context.fillText(status, view.width / 2, 12, view.width - 8);
+      context.font = font;
+    }
     if (paused) context.fillText(`Paused  ${cursor + 1}/${history.length}`, view.width / 2, 16);
     if (showBoxes || paused) {
       context.font = "8px monospace";
@@ -500,6 +510,8 @@ export async function runGame(files: GameFiles) {
 
   let written = JSON.stringify(saved);
   setInterval(() => {
+    // Online, the world belongs to the server: this device's progress is left alone.
+    if (files.remote) return;
     const next = world.saved();
     const text = JSON.stringify(next);
     if (text !== written && text !== "{}") (written = text), void store.set(STASH, next).catch(() => {});

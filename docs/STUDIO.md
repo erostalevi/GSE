@@ -66,7 +66,8 @@ change, so edits made in one (or in another editor) appear in the others.
 - Live tuning from a slider only reaches the game in the same window; "Write to source"
   reaches every window through hot reload.
 - A save says which version it started from, and the service merges it with anything saved
-  since. Changes to the same value or lines are refused (409) and the page asks what to keep.
+  since. Two different changes to the same value, tile or lines are refused (409); the page
+  says so and reloads what is on disk, so the refused change has to be made again.
 
 ## Decisions
 
@@ -109,6 +110,9 @@ flowchart LR
 - Guests read and write project files only. They cannot run, trust, tune, play or delete.
   Script changes need the invite to allow code, and wait for the host to review them,
   because scripts run on the host's computer. Data and asset changes apply at once.
+- The host accepts exactly the version they read: if the guest changed it since, it is
+  refused and shown again. Without the guest's starting point, newer work is not overwritten.
+- Held changes are kept in memory only: closing Studio or revoking the invite drops them.
 - Presence: who is on which screen, and their cursor on the level.
 - **Differs from the spec:** merging is done on save, not with Yjs, and it works on the
   same network only; there is no relay.
@@ -146,9 +150,31 @@ Known gaps:
   revoked. Send it privately. There is no request rate limit on the collaboration listener.
 - Guests can read every project file Studio knows about, including all scripts.
 
+## Review fixes
+
+A code and security review (two automated reviewers) found these; all are fixed.
+
+| Problem | Fix | Test |
+|---|---|---|
+| A link planted as `<file>.saving` let a save write outside the project | random temporary name, created exclusively (`project.ts`) | yes |
+| Accept could write content the host had not read, drop a newer change, or overwrite the host's work | content version, checks before writing (`collab.ts`) | yes |
+| Same value changed on both sides was silently overwritten | refused as a conflict (`merge.ts`) | yes |
+| `tune` and object code skipped the save queue | run through it (`server.ts`) | no |
+| Expired invites left the listener open | a timer closes it (`collab.ts`) | no |
+| A level script stopped the game drawing | the level object is not drawn (`player.ts`) | by hand |
+| A script keeping an object in a variable froze the game | stored as its id (`world.ts`) | yes |
+| Restart lost saved progress; online play overwrote the local save | `player.ts` | no |
+| `@local` values leaked between online rooms | kept per room (`online.ts`, `world.ts`) | no |
+| Presses made while waiting all fired at match start | cleared while waiting (`online.ts`) | yes |
+| "Remove frame" removed the first frame; renaming broke a fighter's on-hit handler | `sprites.ts`, `code.ts` | no |
+
+Also: a level opens fitted to the window, the online game shows the room and connection, and
+the Studio Play view hides the online buttons. No new risk was accepted. Still open: the
+tests marked "no" or "by hand" above should be added.
+
 ## Tests
 
-- `npm test`: 90 pass (compiler, world, formats, player levels, online rules, Studio service,
+- `npm test`: 95 pass (compiler, world, formats, player levels, online rules, Studio service,
   collaboration, merging and editor logic, project templates, existing suites).
 - `cargo test` in `host/`: 15 pass.
 - `samples/brawler`: 3 tests, type check and build pass.

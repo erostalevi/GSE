@@ -61,7 +61,7 @@ const paneRow = h("div", { class: "panes" });
 const root = h("div", { class: "code" }, tabbar, paneRow);
 
 const tree = h("div", { class: "tree" });
-const search = h("input", { type: "search", placeholder: "Find by name or text  (⌘P)", "aria-label": "Find a script", onInput: () => ((filter = search.value.toLowerCase()), drawTree()) });
+const search = h("input", { type: "search", placeholder: "Name or text  (⌘P)", "aria-label": "Find a script", onInput: () => ((filter = search.value.toLowerCase()), drawTree()) });
 const browser = h("section", {}, h("div", { class: "head" }, h("h2", {}, "Scripts"), h("button", { class: "icon", title: "New script", "aria-label": "New script", onClick: () => void create("objects") }, "+")), search, tree);
 
 addEventListener("keydown", (event) => {
@@ -227,7 +227,7 @@ async function create(folder: string) {
   pick(path);
 }
 
-const referenceFiles = () => app.project.overview.files.filter((f) => /^(levels|objects)\/.*\.json$/.test(f));
+const referenceFiles = () => app.project.overview.files.filter((f) => /^(levels|objects|fighters)\/.*\.json$/.test(f));
 
 async function rename(path: string) {
   const to = await askPath("Move or rename to", path.slice("code/".length, -4));

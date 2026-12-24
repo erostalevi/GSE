@@ -212,13 +212,16 @@ export function createSaver(project: Project, saved: (path: string) => void = ()
     saved(path);
   }
 
+  // One change at a time, so two cannot start from the same file and lose each other's.
+  const exclusive = <T>(task: () => Promise<T>): Promise<T> => {
+    const done = queue.then(task);
+    queue = done.catch(() => {});
+    return done;
+  };
+
   return {
-    // One save at a time, so two cannot merge against the same starting file.
-    write(path, content, base) {
-      const done = queue.then(() => save(path, content, base));
-      queue = done.catch(() => {});
-      return done;
-    },
+    exclusive,
+    write: (path, content, base) => exclusive(() => save(path, content, base)),
     remember,
     recall: (hash) => seen.get(hash),
   };
@@ -300,11 +303,11 @@ export async function startStudio(options: StudioOptions) {
       case "POST object-code": {
         const input = await json(request);
         const target = input.level === undefined ? { type: text(input.type) } : { level: text(input.level), id: text(input.id) };
-        return send(response, 200, { path: await project.addObjectCode(target) });
+        return send(response, 200, { path: await saver.exclusive(() => project.addObjectCode(target)) });
       }
       case "POST tune": {
         const input = await json(request);
-        await project.tune(text(input.path), text(input.name), input.value);
+        await saver.exclusive(() => project.tune(text(input.path), text(input.name), input.value));
         return send(response, 200, {});
       }
       case "POST trust":
@@ -323,7 +326,7 @@ export async function startStudio(options: StudioOptions) {
         return send(response, 200, {});
       case "POST review": {
         const input = await json(request);
-        await share.review(text(input.invite), text(input.path), input.accept === true);
+        await share.review(text(input.invite), text(input.path), input.accept === true, text(input.version));
         return send(response, 200, {});
       }
       case "POST presence":

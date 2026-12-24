@@ -2,6 +2,7 @@
  * The operations Studio performs on a game folder. No HTTP here. Only game data can be
  * changed: never package.json, build settings or source outside `code/`.
  */
+import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import { compile, EVENTS, setTunable, type Emitted, type Problem, type ScriptMeta } from "@gse/compile";
@@ -128,10 +129,15 @@ export async function openProject(root: string) {
       }
     }
     await mkdir(dirname(full), { recursive: true });
-    // Write beside and rename, so a crash cannot leave half a file.
-    const temporary = `${full}.saving`;
-    await writeFile(temporary, data, { flag: "w" });
-    await rename(temporary, full);
+    // Write beside and rename, so a crash cannot leave half a file. The name cannot be
+    // guessed and must be new, so a link planted in a project is never written through.
+    const temporary = `${full}.${randomUUID()}.saving`;
+    try {
+      await writeFile(temporary, data, { flag: "wx" });
+      await rename(temporary, full);
+    } finally {
+      await rm(temporary, { force: true });
+    }
   }
 
   async function remove(path: string): Promise<void> {

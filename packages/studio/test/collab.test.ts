@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -58,12 +58,15 @@ test("a guest without code access cannot change scripts or leave the game files"
 test("a guest's script change waits for the host", async () => {
   const code = local(await share.invite("bo", true, 1));
   const guest = await connect(code);
-  assert.deepEqual(await guest.call("write", { path: "code/objects/a.gse", data: data("function onUse() {}\n") }), { held: true });
+  // A guest's page says what it started from, after reading it.
+  await guest.call("read", { path: "code/objects/a.gse" });
+  const base = saver.remember("function onLoad() {}\n");
+  assert.deepEqual(await guest.call("write", { path: "code/objects/a.gse", data: data("function onUse() {}\n"), base }), { held: true });
   assert.equal(await script(), "function onLoad() {}\n");
   const read = await guest.call<{ data: string }>("read", { path: "code/objects/a.gse" });
   assert.equal(Buffer.from(read.data, "base64").toString(), "function onUse() {}\n");
   const [change] = (await share.status()).held;
-  await share.review(change.invite, change.path, true);
+  await share.review(change.invite, change.path, true, change.version);
   assert.equal(await script(), "function onUse() {}\n");
   assert.equal((await share.status()).held.length, 0);
 });
@@ -90,4 +93,41 @@ test("saves from a stale copy are merged, and clashes are refused", async () => 
   await saver.write(path, Buffer.from("one\ntwo\nTHREE"), base);
   assert.equal(await script(), "ONE\ntwo\nTHREE");
   await assert.rejects(saver.write(path, Buffer.from("uno\ntwo\nthree"), base), /changed at the same place/);
+});
+
+test("the host accepts only what they read, and never over newer work", async () => {
+  const path = "code/objects/a.gse";
+  await saver.write(path, Buffer.from("start\n"));
+  const guest = await connect(local(await share.invite("di", true, 1)));
+  const send = (text: string, base?: string) => guest.call("write", { path, data: data(text), ...(base && { base }) });
+  const base = saver.remember("start\n");
+  await send("harmless\n", base);
+  const seen = (await share.status()).held.find((c) => c.by === "di")!;
+  await send("swapped\n", base);
+  await assert.rejects(share.review(seen.invite, path, true, seen.version), /read the new version/);
+  assert.equal(await script(), "start\n");
+  await share.review(seen.invite, path, false, (await share.status()).held.find((c) => c.by === "di")!.version);
+
+  await send("guest\n");
+  await saver.write(path, Buffer.from("host's new work\n"));
+  const blind = (await share.status()).held.find((c) => c.by === "di")!;
+  await assert.rejects(share.review(blind.invite, path, true, blind.version), /changed since/);
+  assert.equal(await script(), "host's new work\n");
+  await share.review(blind.invite, path, false, blind.version);
+});
+
+test("two different values for one thing are refused, not picked", () => {
+  const width = (n: number) => JSON.stringify({ width: n });
+  assert.equal(mergeFile("levels/a.level.json", width(10), width(20), width(30)), null);
+  assert.equal(mergeFile("levels/a.level.json", level(1, "0,0"), level(1, "5,0"), level(1, "6,0")), null);
+});
+
+test("a link planted in a project is never written through", async () => {
+  const outside = join(root, "..", `gse-outside-${process.pid}`);
+  await writeFile(outside, "mine");
+  await symlink(outside, join(root, "code", "objects", "a.gse.saving"));
+  await saver.write("code/objects/a.gse", Buffer.from("changed"));
+  assert.equal(await readFile(outside, "utf8"), "mine");
+  await rm(join(root, "code", "objects", "a.gse.saving"));
+  await rm(outside);
 });

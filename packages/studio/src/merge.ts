@@ -19,7 +19,10 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const hasIds = (v: unknown[]) => v.every((item) => isRecord(item) && typeof item.id === "string");
 
-/** When both changed one value, the save being made now wins. */
+/** Both changed the same thing, so neither may be picked silently. */
+class Clash extends Error {}
+
+/** Throws when both changed one value differently. */
 export function mergeValue(base: unknown, mine: unknown, theirs: unknown): unknown {
   if (same(mine, theirs) || same(theirs, base)) return mine;
   if (same(mine, base)) return theirs;
@@ -38,14 +41,20 @@ export function mergeValue(base: unknown, mine: unknown, theirs: unknown): unkno
     const old = Array.isArray(base) ? base : [];
     if (hasIds(mine) && hasIds(theirs) && hasIds(old)) return mergeById(old as Item[], mine as Item[], theirs as Item[]);
     if (mine.length === theirs.length && mine.length === old.length) return mine.map((item, i) => mergeValue(old[i], item, theirs[i]));
-    return mine;
+    throw new Clash();
   }
   // A row of tiles: merge cell by cell, so painting different places both stay.
   if (typeof base === "string" && typeof mine === "string" && typeof theirs === "string" && base.includes(",")) {
     const [b, m, t] = [base.split(","), mine.split(","), theirs.split(",")];
-    if (b.length === m.length && b.length === t.length) return m.map((cell, i) => (cell === b[i] ? t[i] : cell)).join(",");
+    if (b.length === m.length && b.length === t.length) {
+      return m.map((cell, i) => {
+        if (cell === b[i]) return t[i];
+        if (t[i] !== b[i] && t[i] !== cell) throw new Clash();
+        return cell;
+      }).join(",");
+    }
   }
-  return mine;
+  throw new Clash();
 }
 
 type Item = Record<string, unknown> & { id: string };

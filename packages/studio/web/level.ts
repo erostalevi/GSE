@@ -16,6 +16,8 @@ let tile = 1;
 let placing: string | null = null;
 let zoom = 2;
 let pan: [number, number] = [70, 30];
+/** The level the view was last fitted to. */
+let fitted = "";
 let grid = true;
 let clipboard: PlacedObject | null = null;
 let pointer: [number, number] = [0, 0];
@@ -107,11 +109,19 @@ function draw() {
   canvas.height = rect.height;
   const context = canvas.getContext("2d")!;
   context.imageSmoothingEnabled = false;
-  context.translate(pan[0], pan[1]);
-  context.scale(zoom, zoom);
   const size = level.tileSize;
   const width = level.width * size;
   const height = level.height * size;
+  if (fitted !== app.level) {
+    // Show the whole level when it is opened; the tools sit on the left.
+    fitted = app.level;
+    zoom = Math.min(4, Math.max(0.25, Math.min((rect.width - 140) / width, (rect.height - 100) / height)));
+    pan = [120 + (rect.width - 140 - width * zoom) / 2, (rect.height - height * zoom) / 2];
+    const label = document.getElementById("zoom");
+    if (label) label.textContent = `${Math.round(zoom * 100)}%`;
+  }
+  context.translate(pan[0], pan[1]);
+  context.scale(zoom, zoom);
   context.fillStyle = level.color;
   context.fillRect(0, 0, width, height);
   for (const background of level.backgrounds) {

@@ -11,13 +11,37 @@ async function online(wanted: string) {
   await client.start();
   const room = wanted === "create" ? await client.createRoom() : wanted ? await client.joinRoom(wanted) : await client.quickMatch();
   document.title = `GSE Brawler · room ${room.code}`;
+  let lost = false;
+  room.on((event) => void (lost ||= event === "lost"));
   const listeners = new Set<(output: Output) => void>();
   room.onEvent(({ data }) => listeners.forEach((l) => l(data as Output)));
   return {
     world: () => room.state?.world ?? null,
     send: (input: Parameters<typeof room.send>[0]) => room.send(input),
     onOutput: (listener: (output: Output) => void) => void listeners.add(listener),
+    status: () =>
+      lost ? "Connection lost · reload to try again"
+        : room.players.length < rules.maxPlayers ? `Room ${room.code} · waiting for an opponent`
+          : `Room ${room.code} · ${room.ping} ms`,
   };
+}
+
+/** Online choices, as plain buttons over the game. */
+function menu() {
+  const bar = document.body.appendChild(document.createElement("div"));
+  bar.style.cssText = "position:fixed;right:10px;top:8px;display:flex;gap:6px;font:13px sans-serif";
+  const button = (label: string, action: () => void) => {
+    const element = bar.appendChild(document.createElement("button"));
+    element.textContent = label;
+    element.addEventListener("click", action);
+  };
+  button("Quick match", () => (location.search = "?online"));
+  button("New room", () => (location.search = "?online=create"));
+  const code = bar.appendChild(document.createElement("input"));
+  code.placeholder = "Room code";
+  code.setAttribute("aria-label", "Room code");
+  code.size = 12;
+  button("Join", () => code.value.trim() && (location.search = `?online=${encodeURIComponent(code.value.trim())}`));
 }
 
 let remote: Awaited<ReturnType<typeof online>> | undefined;
@@ -25,8 +49,11 @@ if (query.has("online")) {
   try {
     remote = await online(query.get("online")!);
   } catch (error) {
+    document.body.style.cssText += "flex-direction:column;gap:12px;color:#e8e8f0;font:14px sans-serif";
     document.body.textContent = `Could not play online: ${(error as Error).message}. Are the master and game servers running?`;
-    document.body.style.color = "#e8e8f0";
+    const back = document.body.appendChild(document.createElement("button"));
+    back.textContent = "Back to local play";
+    back.addEventListener("click", () => (location.search = ""));
     throw error;
   }
 }
@@ -41,9 +68,5 @@ await runGame({
   hot: import.meta.hot,
 });
 
-if (!remote) {
-  const link = document.body.appendChild(document.createElement("a"));
-  link.href = "?online";
-  link.textContent = "Play online";
-  link.style.cssText = "position:fixed;right:10px;top:8px;color:#a3a3b8;font:13px sans-serif";
-}
+// Not inside the Studio's Play view, where the page is framed and no servers run.
+if (!remote && window.parent === window) menu();

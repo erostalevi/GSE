@@ -225,3 +225,18 @@ test("an action's on hit handler runs on what it hits", async () => {
   assert.equal(b.props.marked, true);
   assert.equal(a.props.marked, undefined);
 });
+
+test("a script may keep an object in a variable", async () => {
+  const keep = await script("shared/keep.gse", `
+let last = null;
+export function remember() { last = self; }
+export function nudge() { if (last) last.x += 5; }`);
+  const world = createWorld({
+    level: level([{ id: "a", type: "plate", x: 10, y: 0, events: { onTick: [{ handler: "keep.remember" }, { handler: "keep.nudge" }] } }]),
+    types, scripts: { "shared/keep": keep },
+  });
+  for (let i = 0; i < 3; i++) world.step();
+  world.restore(world.snapshot());
+  world.step();
+  assert.equal(world.state.objects[0].x, 30);
+});

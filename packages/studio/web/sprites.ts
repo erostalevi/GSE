@@ -207,7 +207,11 @@ function strip(data: Sheet) {
   return h("div", { class: "strip" }, buttons, current && plus("Add frame", () => {
     const choice = Number(prompt(`Frame number to add (1 to ${data.frames.length})`, String(frameIndex() + 2)));
     if (Number.isInteger(choice) && choice >= 1 && choice <= data.frames.length) edit((s) => s.clips[clipName].frames.push(choice - 1));
-  }), current && current.frames.length > 1 && h("button", { onClick: () => ((position = 0), edit((s) => spliceFrames(s.clips[clipName], position, 1))) }, "Remove frame"));
+  }), current && current.frames.length > 1 && h("button", { onClick: () => {
+    const at = position;
+    position = 0;
+    edit((s) => spliceFrames(s.clips[clipName], at, 1));
+  } }, "Remove frame"));
 }
 
 export function spritesView(target: App): View {

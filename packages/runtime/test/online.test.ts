@@ -54,3 +54,11 @@ test("a free seat is reused, and input from the network is checked", () => {
   assert.equal(rules.parseInput(null), null);
   assert.deepEqual(rules.parseInput({ buttons: 3, admin: true }), { buttons: 3, restart: false });
 });
+
+test("buttons pressed while waiting do not fire when the match starts", () => {
+  const state = rules.setup();
+  rules.join(state, "a");
+  rules.applyInput(state, "a", { buttons: toBits({ jump: true }) });
+  rules.tick(state);
+  assert.deepEqual(state.tapped, {});
+});

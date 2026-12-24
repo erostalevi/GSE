@@ -42,6 +42,8 @@ export function worldRules(id: string, files: Pick<GameFiles, "json" | "scripts"
   const make = () => createWorld({ level, types, fighters, sheets, scripts, players, seed: 1 + Math.floor(Math.random() * 1e6), saved: {}, onError: console.error });
   // One simulation is reused for every room: each tick loads that room's state.
   const world = make();
+  // `@local` values are not part of the state, so each room has its own.
+  const locals = new WeakMap<OnlineState, Map<string, unknown>>();
   // State travels as data, so keep it to what survives the trip.
   const plain = (state: WorldState) => JSON.parse(JSON.stringify(state)) as WorldState;
 
@@ -71,12 +73,20 @@ export function worldRules(id: string, files: Pick<GameFiles, "json" | "scripts"
     applyInput(state: OnlineState, playerId: string, input: OnlineInput) {
       state.held[playerId] = input.buttons;
       state.tapped[playerId] = (state.tapped[playerId] ?? 0) | input.buttons;
-      if (input.restart && state.world.winner !== null) state.world = plain(make().snapshot());
+      if (input.restart && state.world.winner !== null) {
+        state.world = plain(make().snapshot());
+        locals.delete(state);
+      }
     },
     tick(state: OnlineState, _dt: number, context?: { emit(name: string, data?: unknown): void }) {
       // Wait for an opponent.
-      if (Object.keys(state.seats).length < Math.min(2, players)) return;
-      world.restore(state.world);
+      if (Object.keys(state.seats).length < Math.min(2, players)) {
+        // Or everything pressed while waiting would happen at once.
+        state.tapped = {};
+        return;
+      }
+      if (!locals.has(state)) locals.set(state, new Map());
+      world.restore(state.world, locals.get(state));
       const inputs: Record<number, Buttons> = {};
       for (const [playerId, seat] of Object.entries(state.seats)) {
         inputs[seat] = fromBits((state.held[playerId] ?? 0) | (state.tapped[playerId] ?? 0));
@@ -92,6 +102,8 @@ export function worldRules(id: string, files: Pick<GameFiles, "json" | "scripts"
 export interface Remote {
   world(): WorldState | null;
   send(input: OnlineInput): void;
+  /** A line shown over the game, e.g. the room code or a lost connection. */
+  status?(): string;
   /** Sounds and effects the server announced. */
   onOutput(listener: (output: Output) => void): void;
 }

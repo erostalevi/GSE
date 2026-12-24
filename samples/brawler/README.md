@@ -32,8 +32,10 @@ GSE_MASTER_KEY=<long random secret> npm run serve:master
 GSE_MASTER_URL=http://127.0.0.1:20090 GSE_MASTER_KEY=<same secret> npm run serve:server
 ```
 
-Then press "Play online" in the game, or open it with `?online` (quick match),
-`?online=create` (new room, the code is in the window title) or `?online=<code>`.
+Then use the buttons at the top right: "Quick match", "New room" or "Join" with a room
+code (the page also accepts `?online`, `?online=create` and `?online=<code>`). The room
+code is shown at the top of the game. `gse dev --players 2` starts both servers and two
+windows for you.
 The match starts when two players are in. Set `multiplayer.master` in
 `manifest.gse.json` before bundling. Both sides must have the same game files, or the
 server refuses the connection.

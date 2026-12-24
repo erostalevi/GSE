@@ -5,7 +5,7 @@
  * and nothing else: no running, trusting or settings. A guest's changes to scripts are
  * held until the host accepts them, because scripts run on the host's computer.
  */
-import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { networkInterfaces } from "node:os";
 import { kindOf, MAX_BYTES, StudioError, type Project } from "./project.ts";
@@ -43,6 +43,8 @@ export interface Held {
   by: string;
   invite: string;
   content: string;
+  /** Of the content, so the host accepts exactly what they read. */
+  version: string;
   /** What the guest started from, to merge with later changes. */
   base: string | undefined;
 }
@@ -52,6 +54,8 @@ export interface Saver {
   write(path: string, content: Buffer, base?: string): Promise<void>;
   remember(content: string): string;
   recall(hash: string): string | undefined;
+  /** Runs a change to project files with no other change in between. */
+  exclusive<T>(task: () => Promise<T>): Promise<T>;
 }
 
 export function seal(key: Buffer, label: string, value: unknown): Buffer {
@@ -129,6 +133,7 @@ export function createShare(project: Project, saver: Saver, changed: () => void)
           saver.remember(source);
           held.set(`${invite.id}:${path}`, {
             path, by: invite.name, invite: invite.id, content: source,
+            version: createHash("sha256").update(source).digest("hex"),
             base: heldFor(invite, path)?.base ?? (base === undefined ? undefined : saver.recall(base)),
           });
           changed();
@@ -140,7 +145,7 @@ export function createShare(project: Project, saver: Saver, changed: () => void)
       case "object-code": {
         if (!invite.code) throw new StudioError("the host has not let you change code", 403);
         const target = input.level === undefined ? { type: word(input.type) } : { level: word(input.level), id: word(input.id) };
-        return { path: await project.addObjectCode(target) };
+        return { path: await saver.exclusive(() => project.addObjectCode(target)) };
       }
       case "poll": {
         const p = (input.presence ?? {}) as Record<string, unknown>;
@@ -208,6 +213,12 @@ export function createShare(project: Project, saver: Saver, changed: () => void)
       const id = randomUUID();
       const key = randomBytes(32);
       invites.set(id, { id, name: name.trim(), key, code, expires: Date.now() + hours * 3_600_000, seen: new Map(), last: 0, presence: {} });
+      // Stop listening once the last invite has run out; what was sent stays for review.
+      setTimeout(() => {
+        if (!invites.delete(id)) return;
+        if (!invites.size) stop();
+        changed();
+      }, hours * 3_600_000).unref();
       const port = (server!.address() as { port: number }).port;
       const ticket = { h: addresses(), p: port, i: id, k: key.toString("base64url") };
       changed();
@@ -219,12 +230,24 @@ export function createShare(project: Project, saver: Saver, changed: () => void)
       if (!invites.size) stop();
       changed();
     },
-    /** Accepts or drops one held script change. */
-    async review(invite: string, path: string, accept: boolean) {
-      const change = held.get(`${invite}:${path}`);
+    /** Accepts or drops one held script change, as the host saw it. */
+    async review(invite: string, path: string, accept: boolean, seen: string) {
+      const key = `${invite}:${path}`;
+      const change = held.get(key);
       if (!change) throw new StudioError("that change is gone", 404);
-      if (accept) await saver.write(path, Buffer.from(change.content), change.base === undefined ? undefined : saver.remember(change.base));
-      held.delete(`${invite}:${path}`);
+      if (change.version !== seen) throw new StudioError("the guest changed it again; read the new version first", 409);
+      if (accept) {
+        const current = await project.read(path).then((d) => d.toString("utf8"), () => null);
+        // Without the guest's starting point there is nothing to merge with.
+        if (current !== null && current !== change.content && change.base === undefined) {
+          throw new StudioError(`${path} has changed since; reject this and ask for it again`, 409);
+        }
+        await saver.write(path, Buffer.from(change.content), change.base === undefined ? undefined : saver.remember(change.base));
+      }
+      // A newer change sent meanwhile stays, now starting from what was just accepted.
+      const latest = held.get(key);
+      if (latest === change) held.delete(key);
+      else if (latest && accept) latest.base = change.content;
       this.note(path);
       changed();
     },
