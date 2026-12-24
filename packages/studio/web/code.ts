@@ -80,8 +80,11 @@ function save(path: string) {
   if (!state) return;
   const disk = app.project.text(path);
   if (disk === undefined || (disk !== base.get(path) && disk !== state.doc.toString())) return app.render();
-  base.set(path, state.doc.toString());
-  void app.project.write(path, state.doc.toString());
+  const sent = state.doc.toString();
+  const started = base.get(path)!;
+  base.set(path, sent);
+  // Refused: remember what we started from, so the choice between the two is offered.
+  void app.project.write(path, sent).then((ok) => ok || base.set(path, started));
 }
 
 function newState(path: string, doc: string) {

@@ -3,6 +3,7 @@ import type { Level, ObjectType, PlacedObject, Sheet } from "@gse/runtime/format
 import { currentLevel, editLevel, levelPath, openScript, selectedObject, sheetOf, typeOf, typePath, type App, type View } from "./app.ts";
 import { api, askName, choose, field, h, image, item, menu, plus, section, toast } from "./core.ts";
 import { eventsPanel } from "./events.ts";
+import { setCursor, status as collab } from "./invite.ts";
 import { duplicateObject, fill, newLevel, paint, paintRect, placeObject, readLayer, writeLayer, type Cell } from "./model.ts";
 
 const TOOLS = ["Select", "Brush", "Rectangle", "Fill", "Eraser", "Picker"] as const;
@@ -182,6 +183,19 @@ function draw() {
     context.fillStyle = "#14141c";
     context.fillText(label, spawn.x, spawn.y + 4 / zoom);
   });
+
+  // Where the others are pointing in this level.
+  for (const peer of collab.peers) {
+    if (peer.screen !== "Level" || peer.level !== app.level || peer.x === undefined || peer.y === undefined) continue;
+    context.fillStyle = "#6f8cff";
+    context.beginPath();
+    context.moveTo(peer.x, peer.y);
+    context.lineTo(peer.x + 10 / zoom, peer.y + 4 / zoom);
+    context.lineTo(peer.x + 4 / zoom, peer.y + 10 / zoom);
+    context.fill();
+    context.textAlign = "left";
+    context.fillText(peer.name, peer.x + 10 / zoom, peer.y + 18 / zoom);
+  }
 }
 
 function world(event: MouseEvent): [number, number] {
@@ -254,6 +268,7 @@ canvas.addEventListener("pointermove", (event) => {
   const level = currentLevel(app);
   if (!level) return;
   pointer = world(event);
+  setCursor(...pointer);
   const status = document.getElementById("cursor");
   if (status) status.textContent = `x ${Math.round(pointer[0])} y ${Math.round(pointer[1])}`;
   if (panning) pan = [event.clientX - panning.x, event.clientY - panning.y];

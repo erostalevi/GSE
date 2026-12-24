@@ -3,12 +3,14 @@
  * page in the URL fragment (never sent in a request line or logged), is exchanged for a
  * cookie; changes must also come from Studio's own page.
  */
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { watch } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join } from "node:path";
-import { kindOf, MAX_BYTES, openProject, StudioError } from "./project.ts";
+import { connect, createShare, type Presence, type Saver } from "./collab.ts";
+import { mergeFile } from "./merge.ts";
+import { kindOf, MAX_BYTES, openProject, StudioError, type Project } from "./project.ts";
 
 export interface Game {
   url: string;
@@ -144,13 +146,20 @@ export interface LauncherOptions {
 
 /** The start window's service. `chosen` resolves with the folder to edit. */
 export async function startLauncher(options: LauncherOptions) {
-  let choose: (path: string) => void;
-  const chosen = new Promise<string>((resolve) => (choose = resolve));
+  let choose: (choice: { folder: string } | { invite: string }) => void;
+  const chosen = new Promise<{ folder: string } | { invite: string }>((resolve) => (choose = resolve));
   const server = await serveLocal(options.ui, async (request, response, url) => {
     const route = `${request.method} ${url.pathname.slice("/api/".length)}`;
     if (route === "GET mode") return send(response, 200, { launcher: true });
     if (route === "GET start") {
       return send(response, 200, { home: options.home, templates: options.templates, recent: await options.recent() });
+    }
+    if (route === "POST join") {
+      const invite = String((await json(request)).invite ?? "");
+      // Fails here, with a reason, if the host cannot be reached.
+      await connect(invite);
+      send(response, 200, {});
+      return setTimeout(() => choose({ invite }), 100);
     }
     if (route !== "POST open" && route !== "POST create") throw new StudioError("no such request", 404);
     const input = await json(request);
@@ -162,17 +171,104 @@ export async function startLauncher(options: LauncherOptions) {
     }
     send(response, 200, {});
     // Let the answer leave before the window is replaced.
-    setTimeout(() => choose(folder), 100);
+    setTimeout(() => choose({ folder }), 100);
   });
   return { ...server, chosen };
+}
+
+const hashOf = (content: string) => createHash("sha256").update(content).digest("hex");
+
+/** Saves that merge with whatever changed since the writer last read the file. */
+export function createSaver(project: Project, saved: (path: string) => void = () => {}): Saver {
+  // Recent contents by hash: the starting point of a merge.
+  const seen = new Map<string, string>();
+  let queue: Promise<unknown> = Promise.resolve();
+  const remember = (content: string) => {
+    const hash = hashOf(content);
+    seen.delete(hash);
+    seen.set(hash, content);
+    for (const old of seen.keys()) {
+      if (seen.size <= 400) break;
+      seen.delete(old);
+    }
+    return hash;
+  };
+
+  async function save(path: string, content: Buffer, base?: string) {
+    let next: Buffer | string = content;
+    if (kindOf(path) !== "asset") {
+      const mine = content.toString("utf8");
+      remember(mine);
+      const theirs = base === undefined ? null : await project.read(path).then((d) => d.toString("utf8"), () => null);
+      if (theirs !== null && hashOf(theirs) !== base) {
+        const from = seen.get(base!);
+        const merged = from === undefined ? null : mergeFile(path, from, mine, theirs);
+        if (merged === null) throw new StudioError(`${path} was changed at the same place by someone else`, 409);
+        next = merged;
+      }
+    }
+    await project.write(path, next);
+    if (kindOf(path) !== "asset") remember((await project.read(path)).toString("utf8"));
+    saved(path);
+  }
+
+  return {
+    // One save at a time, so two cannot merge against the same starting file.
+    write(path, content, base) {
+      const done = queue.then(() => save(path, content, base));
+      queue = done.catch(() => {});
+      return done;
+    },
+    remember,
+    recall: (hash) => seen.get(hash),
+  };
+}
+
+/** Pages listening for changes. */
+function channel() {
+  const listeners = new Set<ServerResponse>();
+  return {
+    add(request: IncomingMessage, response: ServerResponse) {
+      response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
+      response.write(": ready\n\n");
+      listeners.add(response);
+      request.on("close", () => listeners.delete(response));
+    },
+    send(data: unknown, event?: string) {
+      for (const listener of listeners) listener.write(`${event ? `event: ${event}\n` : ""}data: ${JSON.stringify(data)}\n\n`);
+    },
+    get size() { return listeners.size; },
+    end() {
+      for (const listener of listeners) listener.end();
+    },
+  };
+}
+
+/** Another window on the same service; only our screens and project scripts can be asked for. */
+async function window(request: IncomingMessage, origin: string, token: string, open: StudioOptions["openWindow"]) {
+  const input = await json(request);
+  const view = text(input.view);
+  if (!SCREENS.includes(view)) throw new StudioError("no such screen");
+  const query = new URLSearchParams({ view });
+  if (input.file !== undefined) {
+    const file = text(input.file);
+    if (kindOf(file) !== "code") throw new StudioError("not a script");
+    query.set("file", file);
+  }
+  const address = `/?${query}`;
+  open?.(`${origin}${address}#token=${token}`, `${view} — GSE Studio`);
+  return { opened: !!open, address };
 }
 
 const SCREENS = ["Level", "Sprites", "Characters", "Sounds", "Code", "Play"];
 
 export async function startStudio(options: StudioOptions) {
   const project = await openProject(options.root);
-  const listeners = new Set<ServerResponse>();
   let game: Promise<Game> | null = null;
+
+  const pages = channel();
+  const saver = createSaver(project, (path) => share.note(path));
+  const share = createShare(project, saver, () => pages.send({}, "collab"));
 
   async function api(request: IncomingMessage, response: ServerResponse, url: URL) {
     const route = `${request.method} ${url.pathname.slice("/api/".length)}`;
@@ -184,6 +280,7 @@ export async function startStudio(options: StudioOptions) {
         return send(response, 200, { name: project.root.split(/[/\\]/).at(-1), trusted: await options.trusted(project.root), ...(await project.overview()) });
       case "GET file": {
         const data = await project.read(path);
+        if (kindOf(path) !== "asset") saver.remember(data.toString("utf8"));
         response.writeHead(200, {
           "Content-Type": TYPES[extname(path).toLowerCase()] ?? "application/octet-stream",
           "Cache-Control": "no-store",
@@ -193,7 +290,8 @@ export async function startStudio(options: StudioOptions) {
         return response.end(data);
       }
       case "PUT file":
-        await project.write(path, await body(request));
+        const base = request.headers["x-gse-base"];
+        await saver.write(path, await body(request), base === undefined ? undefined : text(base));
         return send(response, 200, {});
       case "DELETE file":
         kindOf(path);
@@ -212,21 +310,25 @@ export async function startStudio(options: StudioOptions) {
       case "POST trust":
         await options.trust(project.root);
         return send(response, 200, {});
-      case "POST window": {
-        // Only our own screens and project scripts can be asked for, so this never opens another site.
+      case "POST window":
+        return send(response, 200, await window(request, server.origin, server.token, options.openWindow));
+      case "GET collab":
+        return send(response, 200, await share.status());
+      case "POST invite": {
         const input = await json(request);
-        const view = text(input.view);
-        if (!SCREENS.includes(view)) throw new StudioError("no such screen");
-        const query = new URLSearchParams({ view });
-        if (input.file !== undefined) {
-          const file = text(input.file);
-          if (kindOf(file) !== "code") throw new StudioError("not a script");
-          query.set("file", file);
-        }
-        const address = `/?${query}`;
-        options.openWindow?.(`${server.origin}${address}#token=${server.token}`, `${view} — GSE Studio`);
-        return send(response, 200, { opened: !!options.openWindow, address });
+        return send(response, 200, { code: await share.invite(text(input.name), input.code === true, Number(input.hours)) });
       }
+      case "POST revoke":
+        share.revoke(text((await json(request)).id));
+        return send(response, 200, {});
+      case "POST review": {
+        const input = await json(request);
+        await share.review(text(input.invite), text(input.path), input.accept === true);
+        return send(response, 200, {});
+      }
+      case "POST presence":
+        share.presence((await json(request)) as Presence);
+        return send(response, 200, {});
       case "POST play": {
         if (!(await options.trusted(project.root))) {
           throw new StudioError("playing runs this project's code; trust it first", 409);
@@ -238,10 +340,7 @@ export async function startStudio(options: StudioOptions) {
         return send(response, 200, { url: (await game).url });
       }
       case "GET events":
-        response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
-        response.write(": ready\n\n");
-        listeners.add(response);
-        return request.on("close", () => listeners.delete(response));
+        return pages.add(request, response);
       default:
         throw new StudioError("no such request", 404);
     }
@@ -262,7 +361,8 @@ export async function startStudio(options: StudioOptions) {
     changed.add(path);
     clearTimeout(pending);
     pending = setTimeout(() => {
-      for (const listener of listeners) listener.write(`data: ${JSON.stringify([...changed])}\n\n`);
+      for (const file of changed) share.note(file);
+      pages.send([...changed]);
       changed.clear();
     }, 120);
   });
@@ -274,8 +374,93 @@ export async function startStudio(options: StudioOptions) {
     async close() {
       watcher.close();
       clearTimeout(pending);
-      for (const listener of listeners) listener.end();
+      share.close();
+      pages.end();
       (await game?.catch(() => null))?.stop();
+      await server.close();
+    },
+  };
+}
+
+export interface GuestOptions {
+  ui: string;
+  /** The invite code from the host. Never written to disk or logged. */
+  invite: string;
+  openWindow?: StudioOptions["openWindow"];
+}
+
+/** A guest's own Studio service: the same page, with the files on the host's computer. */
+export async function startGuest(options: GuestOptions) {
+  const host = await connect(options.invite);
+  const pages = channel();
+  let presence: Presence = {};
+  let peers: unknown[] = [];
+
+  async function api(request: IncomingMessage, response: ServerResponse, url: URL) {
+    const route = `${request.method} ${url.pathname.slice("/api/".length)}`;
+    const path = url.searchParams.get("path") ?? "";
+    switch (route) {
+      case "GET mode":
+        return send(response, 200, { launcher: false });
+      case "GET project":
+        return send(response, 200, await host.call("project"));
+      case "GET file": {
+        const { data } = await host.call<{ data: string }>("read", { path });
+        response.writeHead(200, {
+          "Content-Type": TYPES[extname(path).toLowerCase()] ?? "application/octet-stream",
+          "Cache-Control": "no-store",
+          "Content-Security-Policy": "sandbox; default-src 'none'",
+        });
+        return response.end(Buffer.from(data, "base64"));
+      }
+      case "PUT file": {
+        const base = request.headers["x-gse-base"];
+        return send(response, 200, await host.call("write", {
+          path, data: (await body(request)).toString("base64"), ...(base !== undefined && { base: text(base) }),
+        }));
+      }
+      case "POST object-code":
+        return send(response, 200, await host.call("object-code", await json(request)));
+      case "POST window":
+        return send(response, 200, await window(request, server.origin, server.token, options.openWindow));
+      case "GET collab":
+        return send(response, 200, { peers, invites: [], held: [] });
+      case "POST presence":
+        presence = (await json(request)) as Presence;
+        return send(response, 200, {});
+      case "GET events":
+        return pages.add(request, response);
+      default:
+        throw new StudioError("only the host can do that", 403);
+    }
+  }
+
+  const server: Awaited<ReturnType<typeof serveLocal>> = await serveLocal(options.ui, api);
+  let version = 0;
+  let busy = false;
+  let first = true;
+  const poll = setInterval(async () => {
+    if (busy || !pages.size) return;
+    busy = true;
+    try {
+      const next = await host.call<{ version: number; changed: string[]; peers: unknown[] }>("poll", { since: version, presence });
+      version = next.version;
+      if (next.changed.length && !first) pages.send([...new Set(next.changed)]);
+      first = false;
+      if (JSON.stringify(next.peers) !== JSON.stringify(peers)) (peers = next.peers), pages.send({}, "collab");
+    } catch {
+      if (peers.length) (peers = []), pages.send({}, "collab");
+    }
+    busy = false;
+  }, 700);
+
+  return {
+    url: server.url,
+    origin: server.origin,
+    token: server.token,
+    async close() {
+      clearInterval(poll);
+      pages.end();
       await server.close();
     },
   };

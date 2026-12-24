@@ -107,9 +107,9 @@ export async function askName(title: string, initial = "") {
 
 // ---- service ----
 
-export async function api<T = unknown>(method: string, route: string, body?: unknown): Promise<T> {
+export async function api<T = unknown>(method: string, route: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
   const raw = body instanceof Blob || typeof body === "string";
-  const response = await fetch(`/api/${route}`, { method, ...(body !== undefined && { body: raw ? body : JSON.stringify(body) }) });
+  const response = await fetch(`/api/${route}`, { method, ...(headers && { headers }), ...(body !== undefined && { body: raw ? body : JSON.stringify(body) }) });
   if (!response.ok) {
     const problem = (await response.json().catch(() => ({}))) as { error?: string };
     throw Object.assign(new Error(problem.error ?? `request failed (${response.status})`), { status: response.status });
@@ -130,6 +130,8 @@ export const fileUrl = (path: string) => `/api/file?path=${encodeURIComponent(pa
 // ---- the open project ----
 
 export interface Overview {
+  /** Set when the files live on someone else's computer. */
+  guest?: { name: string; code: boolean };
   name: string;
   trusted: boolean;
   files: string[];
@@ -150,7 +152,10 @@ export function createProject(onChange: () => void) {
   const parsed = new Map<string, unknown>();
   const undone: Change[] = [];
   const done: Change[] = [];
-  let writing = Promise.resolve();
+  let writing: Promise<unknown> = Promise.resolve();
+
+  const hash = async (value: string) =>
+    [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
   async function load() {
     overview = await api<Overview>("GET", "project");
@@ -165,23 +170,39 @@ export function createProject(onChange: () => void) {
     onChange();
   }
 
-  function put(path: string, value: string | null) {
+  /** Resolves to false when the save was refused. */
+  function put(path: string, value: string | null): Promise<boolean> {
+    const before = text.get(path);
     if (value === null) text.delete(path);
     else text.set(path, value);
     parsed.delete(path);
     onChange();
-    // Saves happen in order, then problems and events are read again.
-    writing = writing.then(async () => {
-      await api(value === null ? "DELETE" : "PUT", `file?path=${encodeURIComponent(path)}`, value ?? undefined);
+    // Saves happen in order, then the files are read again: a save may have been merged.
+    const done = writing.then(async () => {
+      // Saying what we started from lets the service keep other people's changes.
+      const headers = value === null || before === undefined ? undefined : { "x-gse-base": await hash(before) };
+      const saved = await api<{ held?: boolean }>(value === null ? "DELETE" : "PUT", `file?path=${encodeURIComponent(path)}`, value ?? undefined, headers);
+      if (saved.held) toast("Sent to the host, who has to accept code changes");
       overview = await api<Overview>("GET", "project");
+      if (value !== null) {
+        const stored = await (await fetch(fileUrl(path))).text();
+        // Unless something newer was typed or painted while saving.
+        if (text.get(path) === value) (text.set(path, stored), parsed.delete(path));
+      }
       onChange();
-    }).catch((error: Error) => toast(error.message, true));
-    return writing;
+      return true;
+    }).catch(async (error: Error) => {
+      toast(error.message, true);
+      await load();
+      return false;
+    });
+    writing = done;
+    return done;
   }
 
   function write(path: string, value: string | null) {
     const before = text.get(path) ?? null;
-    if (before === value) return writing;
+    if (before === value) return writing.then(() => true);
     done.push({ path, before, after: value });
     if (done.length > 200) done.shift();
     undone.length = 0;
@@ -222,7 +243,7 @@ export function createProject(onChange: () => void) {
       [...text.keys()].filter((p) => p.startsWith(`${folder}/`) && p.endsWith(suffix)).map((p) => p.slice(folder.length + 1, -suffix.length)).sort(),
     edit<T>(path: string, change: (value: T) => void) {
       const value = structuredClone(this.data<T>(path));
-      if (value === undefined) return writing;
+      if (value === undefined) return writing.then(() => true);
       change(value);
       return write(path, stringify(value) + "\n");
     },

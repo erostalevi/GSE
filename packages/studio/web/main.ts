@@ -8,6 +8,7 @@ import { TABS, type App, type View } from "./app.ts";
 import { charactersView, soundsView } from "./assets.ts";
 import { codeView } from "./code.ts";
 import { api, createProject, h, menu, signIn, toast } from "./core.ts";
+import { openInvite, refreshCollab, startPresence, status } from "./invite.ts";
 import { levelKey, levelView } from "./level.ts";
 import { playView, stopPlaying } from "./play.ts";
 import { spritesView } from "./sprites.ts";
@@ -77,8 +78,10 @@ async function boot() {
       h("span", { class: "grow" }),
       h("button", { class: "icon", "aria-label": "Undo", title: "Undo", disabled: !project.canUndo, onClick: () => project.undo() }, "↶"),
       h("button", { class: "icon", "aria-label": "Redo", title: "Redo", disabled: !project.canRedo, onClick: () => project.redo() }, "↷"),
-      h("button", { class: "outline", disabled: true, title: "Live collaboration is not built yet" }, "Invite"),
-      h("button", { class: "play", onClick: () => app.go("Play") }, "▶ Play"),
+      ...status.peers.map((p) => h("span", { class: "avatar", title: `${p.name}${p.screen ? ` · ${p.screen}` : ""}` }, p.name.slice(0, 2))),
+      overview.guest ? h("span", { class: "dim" }, `guest · ${overview.guest.code ? "art and code" : "levels and art"}`)
+        : h("button", { class: "outline", onClick: () => openInvite(app) }, "Invite", status.held.length > 0 && h("span", { class: "badge" }, String(status.held.length))),
+      h("button", { class: "play", disabled: !!overview.guest, title: overview.guest ? "Only the host can run the game" : "", onClick: () => app.go("Play") }, "▶ Play"),
     );
     // Nodes that stay are left alone: taking them out would drop focus and scroll.
     const same = (parent: Node, nodes: Node[]) => parent.childNodes.length === nodes.length && nodes.every((n, i) => parent.childNodes[i] === n);
@@ -123,11 +126,17 @@ async function boot() {
 
   // Edits made in another editor show up here.
   let reload: ReturnType<typeof setTimeout> | undefined;
-  new EventSource("/api/events").onmessage = () => {
+  const events = new EventSource("/api/events");
+  events.addEventListener("collab", () => void refreshCollab(app));
+  events.onmessage = () => {
     clearTimeout(reload);
     reload = setTimeout(() => void project.saving().then(() => project.load()), 300);
   };
   await project.load();
+  await refreshCollab(app);
+  startPresence(app);
+  // Invites expire and guests leave without saying so.
+  setInterval(() => (status.invites.length || status.peers.length) && void refreshCollab(app), 4000);
 }
 
 boot().catch((error: Error) => {

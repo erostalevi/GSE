@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { startLauncher, startStudio, type Game } from "@gse/studio";
+import { startGuest, startLauncher, startStudio, type Game } from "@gse/studio";
 import { gseHome, hostBinary, root, version } from "../adapters/install.ts";
 import { packageManager, syncPackages } from "../adapters/project.ts";
 import { runPm, stopTree, waitForPort } from "../adapters/process.ts";
@@ -38,23 +38,23 @@ async function openWindow(url: string, view: HostConfig["view"], title: string) 
   return { child, closed: new Promise<void>((resolve) => child.once("exit", () => resolve())) };
 }
 
-/** The start window. Returns the folder to edit, or null when it was closed. */
-async function start(window: boolean): Promise<string | null> {
+/** The start window. Returns what was chosen, or null when it was closed. */
+async function start(window: boolean) {
   const launcher = await startLauncher({
     ui, home: projectsHome, templates: TEMPLATES, recent, check: checkProject,
     create: (name, template) => createProject(name, template),
   });
   if (!window) {
     console.log(`GSE Studio: ${launcher.url}`);
-    const folder = await launcher.chosen;
+    const choice = await launcher.chosen;
     await launcher.close();
-    return folder;
+    return choice;
   }
   const opened = await openWindow(launcher.url, { width: 720, height: 480, resizable: false, fullscreen: false }, "GSE Studio");
-  const folder = await Promise.race([launcher.chosen, opened.closed.then(() => null)]);
+  const choice = await Promise.race([launcher.chosen, opened.closed.then(() => null)]);
   opened.child.kill();
   await launcher.close();
-  return folder;
+  return choice;
 }
 
 export async function studio(dir: string | null, window: boolean): Promise<void> {
@@ -62,9 +62,10 @@ export async function studio(dir: string | null, window: boolean): Promise<void>
   process.once("exit", () => children.forEach(stopTree));
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, () => process.exit(0));
 
-  const folder = dir ?? (await start(window));
-  if (!folder) process.exit(0);
-  await remember(folder);
+  const choice = dir ? { folder: dir } : await start(window);
+  if (!choice) process.exit(0);
+  const folder = "folder" in choice ? choice.folder : null;
+  if (folder) await remember(folder);
 
   // Installing and serving run the project's code, so this waits until Play.
   async function play(project: string): Promise<Game> {
@@ -93,10 +94,10 @@ export async function studio(dir: string | null, window: boolean): Promise<void>
     children.push(opened.child);
     void opened.closed.then(() => --open === 0 && allClosed());
   };
-  const server = await startStudio({
-    root: folder, ui, play, trusted: isTrusted, trust,
-    openWindow: window ? (url, title) => void show(url, title, { ...view, width: 1100, height: 760, minWidth: 700, minHeight: 500 }) : undefined,
-  });
+  const popOut = window ? (url: string, title: string) => void show(url, title, { ...view, width: 1100, height: 760, minWidth: 700, minHeight: 500 }) : undefined;
+  const server = "invite" in choice
+    ? await startGuest({ ui, invite: choice.invite, openWindow: popOut })
+    : await startStudio({ root: folder!, ui, play, trusted: isTrusted, trust, openWindow: popOut });
   if (!window) {
     // The address holds the session token: it is only printed when asked for.
     console.log(`GSE Studio: ${server.url}`);

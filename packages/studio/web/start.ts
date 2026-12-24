@@ -29,6 +29,15 @@ export async function startView() {
       toast((error as Error).message, true);
     }
   };
+  const ticket = h("input", { placeholder: "Invite code", "aria-label": "Invite code" });
+  const join = async () => {
+    try {
+      await api("POST", "join", { invite: ticket.value.trim() });
+      done();
+    } catch (error) {
+      toast((error as Error).message, true);
+    }
+  };
   const choices = data.templates.map((t) => h("button", { class: "outline", "aria-pressed": String(t.id === template), onClick: () => {
     template = t.id;
     about.textContent = t.about;
@@ -38,7 +47,8 @@ export async function startView() {
   document.body.replaceChildren(h("div", { class: "start" },
     h("aside", {}, h("span", { class: "logo" }, "GSE Studio"),
       section("Recent projects", null, data.recent.length === 0 && h("div", { class: "dim" }, "None yet"), data.recent.map((p) => item(p.name, false, () => void open(p.path)))),
-      h("section", { class: "bottom" }, folder, h("button", { class: "outline", onClick: () => void open(folder.value.trim()) }, "Open directory"))),
+      h("section", { class: "bottom" }, folder, h("button", { class: "outline", onClick: () => void open(folder.value.trim()) }, "Open directory"),
+        ticket, h("button", { class: "outline", onClick: () => void join() }, "Join session"))),
     h("div", { class: "page" }, h("h1", {}, "New project"), h("div", { class: "row" }, choices), about,
       h("label", { class: "field" }, h("span", {}, "Project id"), name),
       h("div", { class: "dim mono" }, `in ${data.home}`),

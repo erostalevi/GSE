@@ -70,7 +70,7 @@ footer .error, .error-text { color: var(--error); }
 dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line2); border-radius: 12px; min-width: 320px; }
 dialog form { display: flex; flex-direction: column; gap: 12px; }
 /* OK comes first in the document so Enter picks it; it is shown on the right. */
-dialog .row { flex-direction: row-reverse; }
+dialog form .row { flex-direction: row-reverse; justify-content: flex-start; }
 .code { height: 100%; display: flex; flex-direction: column; }
 .code .bar { padding: 8px 14px; border-bottom: 1px solid var(--line); }
 .code .editor { flex: 1; min-height: 0; user-select: text; }
@@ -93,6 +93,14 @@ dialog .row { flex-direction: row-reverse; }
 .start { flex-direction: row !important; height: 100%; display: flex; }
 .start aside { width: 232px; }
 .start .page { flex: 1; overflow: auto; }
+dialog.wide { width: min(760px, 92vw); max-height: 88vh; }
+.invite { display: flex; flex-direction: column; gap: 14px; }
+.invite p { margin: 0; }
+.diff { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.diff pre { margin: 4px 0; padding: 8px; background: var(--bg); max-height: 240px; overflow: auto; font: 11px var(--mono); user-select: text; }
+.avatar { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: var(--blue); color: #14141c; font-weight: 700; font-size: 11px; text-transform: uppercase; }
+.badge { margin-left: 6px; padding: 0 6px; border-radius: 8px; background: var(--play); color: #1a1206; font-size: 11px; }
+.start aside .outline { flex: none; }
 .outline[aria-pressed=true] { border-color: var(--sel); color: var(--sel); }
 .code .tabbar { display: flex; align-items: center; gap: 2px; padding: 4px 6px 0; background: var(--panel); border-bottom: 1px solid var(--line); overflow: auto; flex: none; }
 .tab { display: flex; align-items: center; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; color: var(--dim); white-space: nowrap; }
