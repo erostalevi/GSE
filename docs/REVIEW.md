@@ -109,10 +109,10 @@ flowchart LR
 | Maker camera and mic with **simulated** devices | pass |
 | Maker as a native app: sounds decode, audio runs, 60 fps, 6 MB value saved | pass |
 | Platformer match against a scripted bot: sprites, names, events, kills | pass |
+| Real camera and microphone in the native maker, by a person | pass |
 
 ## Not verified
 
-- **A real camera and microphone.** Press C and V in the maker.
 - **The file dialogs.** Press Export and Import in the native window.
 - **How it sounds and feels.** Nothing here was listened to or played by a person.
 - **Windows**, beyond CI; and CI has not run on these changes yet.

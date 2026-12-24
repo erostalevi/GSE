@@ -113,11 +113,11 @@ A move, timed in game ticks so art can change without changing balance:
 
 ### 8.0 GSE script
 
-Game code is **GSE script** (`*.gse`): TypeScript, plus decorators on top-level variables
-and constants. Plain JavaScript is valid too.
+Game code is **GSE script** (`*.gse`): TypeScript, plus decorators on top-level variables,
+constants and functions. Plain JavaScript is valid too.
 
 No fork of TypeScript is needed. Its parser already reads a decorator in that position and
-only rejects it at a later check (tried with 6.0.3: no syntax errors). `packages/compile`
+only rejects it at a later check (tried with 6.0.3 on variables and functions: no syntax errors). `packages/compile`
 reads the decorators, blanks them out keeping every line and column, and applies what they
 mean. Completion and type errors then come from the ordinary TypeScript language service,
 pointing at the right places.
@@ -209,7 +209,35 @@ writes the new value into the line of code. A tunable may also be `@shared`. A w
 decorator is listed as a problem. Online, the server picks up saved values when it
 restarts.
 
-## 9. Play, stepping and replay
+### 8.5 Other decorators
+
+```ts
+@every(0.5)
+function spark() { emit("spark", self); }
+
+@cooldown(2) @on("button:jump")
+function jump() { self.vy = -320; }
+
+@watch("HP")
+let hp = 100;
+
+@local
+let glow = 0;
+```
+
+| Decorator | On | Does |
+|---|---|---|
+| `@every(seconds)` | function | runs on that interval, for each object that has the file |
+| `@cooldown(seconds)` | function | calls are ignored until the time has passed |
+| `@on("button:name")`, `@on("event")` | function | runs on an input action or a custom event |
+| `@watch("Label")` | variable | shown live in the debug view and in replay |
+| `@synced` | variable | shared with every player through the server. The default, written for clarity |
+| `@local` | variable | only on this screen, for effects. Not sent, saved or replayed, and rules that read it are reported |
+
+Timers count game ticks, so they pause, rewind and replay with everything else. For
+`@on("button:...")` the object must belong to a player.
+
+
 
 Play runs the game inside Studio or in a GSE window, reloading on save and keeping state.
 **Play from here** starts with the character at the clicked point.
