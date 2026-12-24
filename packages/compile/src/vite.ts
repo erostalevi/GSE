@@ -16,7 +16,7 @@ export default function gse() {
       // A broken file still loads, as one that does nothing, so the game keeps running.
       if (errors.length) {
         return {
-          code: `export default { meta: ${JSON.stringify({ file, variables: [], functions: [], tunables: [] })}, errors: ${JSON.stringify(errors.map(describe))} };`,
+          code: `export default { meta: ${JSON.stringify({ file, variables: [], functions: [], tunables: [], emits: [], listens: [] })}, errors: ${JSON.stringify(errors.map(describe))} };`,
           map: null,
         };
       }

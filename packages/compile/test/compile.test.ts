@@ -90,6 +90,29 @@ test("mistakes are reported where they are", () => {
   assert.deepEqual(messages("function tick() { const o = { window: 1 }; o.window++; }"), []);
 });
 
+test("events a script sends and receives are declared for the editor", () => {
+  const source = `@event("Door opened")
+const opened = signal<{ coins: number }>();
+const shut = signal();
+
+function touch() { opened.emit({ coins: 3 }); emit("creak"); }
+@on("unlock", "Unlock")
+function unlock() {}
+@on("button:jump")
+function jump() {}
+`;
+  const { meta, problems, code } = compile(source, "a.gse");
+  assert.deepEqual(problems, []);
+  assert.deepEqual(meta.emits, [
+    { name: "opened", label: "Door opened", declared: true }, { name: "shut", label: "shut", declared: true },
+    { name: "creak", label: "creak", declared: false },
+  ]);
+  assert.deepEqual(meta.listens, [{ name: "touch", label: "touch", custom: false }, { name: "unlock", label: "Unlock", custom: true }]);
+  assert.match(code, /const opened = __gse\.signal\("opened"\)/);
+  assert.match(compile("function tick() { opend.emit(); }", "a.gse").problems[0].message, /no event called "opend"/);
+  assert.match(compile("const hit = signal();", "a.gse").problems[0].message, /built in event/);
+});
+
 test("handler parameters come from the function", () => {
   const { meta } = compile('export function open(target = ref("door"), seconds = 0.5, loud = false) {}', "a.gse");
   assert.deepEqual(meta.functions[0].params, [

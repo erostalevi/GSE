@@ -2,12 +2,16 @@
 @tunable("Bounce", 200, 700, 420)
 const POWER = 420;
 
+@event("Bounced")
+const bounced = signal();
+
 @watch("Bounces")
 let bounces = 0;
 
 function touch(other) {
   other.vy = -POWER;
   bounces++;
+  bounced.emit();
   sound("spring");
   effect("dust", { x: self.x + self.w / 2, y: self.y });
 }

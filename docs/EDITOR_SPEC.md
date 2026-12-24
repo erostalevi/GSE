@@ -179,6 +179,18 @@ with parameters as form fields and object references picked by clicking the targ
 "New handler" writes a typed stub; "Go to code" jumps to it. Levels (`start`, `win`),
 animation frames and moves use the same panel.
 
+**What each object sends and receives.** The panel is built from the object's own code, so
+it shows that object's events rather than a fixed list.
+
+- **Receives:** a function named after a built in event, or `@on("unlock", "Unlock")` for
+  a custom one. Built in events are offered when the object can get them: `touch`, `leave`
+  and `hit` need a body or a fighter.
+- **Sends:** declared as `@event("Door opened") const opened = signal();` and sent with
+  `opened.emit(data)`. A misspelled name is listed as a problem. A plain `emit("creak")`
+  also shows up, by its name.
+- A handler linked to a sent event on one object runs only when **that** object sends it.
+  `@on("opened")` in code hears it from any object.
+
 ### 8.3 Object code
 
 "Add object code" writes the file with a stub for every event, links it and opens it. The

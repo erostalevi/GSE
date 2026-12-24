@@ -15,7 +15,7 @@ export type Scope = (typeof SCOPES)[number];
 
 /** What scripts may use without importing. */
 export const BUILTINS = [
-  "self", "level", "time", "dt", "emit", "random", "destroy", "after", "sound", "effect", "shake", "button", "ref",
+  "self", "level", "time", "dt", "emit", "random", "destroy", "after", "sound", "effect", "shake", "button", "ref", "signal",
 ] as const;
 
 export interface Problem {
@@ -58,11 +58,21 @@ export interface FunctionInfo {
   on: string[];
 }
 
+/** An event a script sends. `declared` ones have a name in the file; others are plain emit("..."). */
+export interface Emitted {
+  name: string;
+  label: string;
+  declared: boolean;
+}
+
 export interface ScriptMeta {
   file: string;
   variables: Variable[];
   functions: FunctionInfo[];
   tunables: Tunable[];
+  emits: Emitted[];
+  /** Events this script has a function for: built-in ones by name, custom ones with @on. */
+  listens: { name: string; label: string; custom: boolean }[];
 }
 
 export interface Compiled {
@@ -137,7 +147,8 @@ export function compile(source: string, file: string): Compiled {
     const { line, character } = tree.getLineAndCharacterOfPosition(position);
     problems.push({ file, line: line + 1, column: character + 1, message, severity });
   };
-  const meta: ScriptMeta = { file, variables: [], functions: [], tunables: [] };
+  const meta: ScriptMeta = { file, variables: [], functions: [], tunables: [], emits: [], listens: [] };
+  const labels = new Map<string, string>();
   const edits: Edit[] = [];
   const imports: string[] = [];
   const initializers: string[] = [];
@@ -219,6 +230,8 @@ export function compile(source: string, file: string): Compiled {
         if (!found) continue;
         const value = found.args[0] ? literal(found.args[0])?.value : undefined;
         if (found.name === "on") {
+          const label = found.args[1] ? literal(found.args[1])?.value : undefined;
+          if (typeof value === "string" && typeof label === "string") labels.set(value, label);
           if (typeof value === "string" && value) info.on.push(value);
           else report(found.at, '@on needs a name, e.g. @on("button:jump")');
         } else if (typeof value === "number" && value > 0) {
@@ -242,9 +255,38 @@ export function compile(source: string, file: string): Compiled {
     report(statement.getStart(tree), "code outside a function does not run for each object; put it in spawn()");
   }
 
+  /** `const opened = signal()`: an event this script sends, named after the constant. */
+  function signal(statement: ts.VariableStatement, declaration: ts.VariableDeclaration, call: ts.CallExpression) {
+    const name = (declaration.name as ts.Identifier).text;
+    let label = name;
+    for (const decorator of decorators(statement)) {
+      const found = read(decorator, ["event"], "an event");
+      const value = found?.args[0] ? literal(found.args[0])?.value : undefined;
+      if (typeof value === "string") label = value;
+    }
+    for (const m of (statement.modifiers ?? []) as ts.NodeArray<ts.ModifierLike>) {
+      if (m.kind === ts.SyntaxKind.ExportKeyword) edits.push(blank(source, m.getStart(tree), m.getEnd()));
+    }
+    if ((EVENTS as readonly string[]).includes(name)) report(declaration.name.getStart(tree), `"${name}" is a built in event; pick another name`);
+    declare(name, declaration.name.getStart(tree));
+    meta.emits.push({ name, label, declared: true });
+    edits.push({ start: call.getStart(tree), end: call.getEnd(), text: `__gse.signal(${JSON.stringify(name)})` });
+  }
+
   function variable(statement: ts.VariableStatement) {
     const list = statement.declarationList;
     const constant = (list.flags & ts.NodeFlags.Const) !== 0;
+    const [first] = list.declarations;
+    const call = first.initializer && ts.isCallExpression(first.initializer) && first.initializer.expression.getText(tree) === "signal"
+      ? first.initializer : null;
+    if (call) {
+      if (!constant || list.declarations.length > 1 || !ts.isIdentifier(first.name)) {
+        report(statement.getStart(tree), "declare one event per line: const opened = signal()");
+      } else {
+        signal(statement, first, call);
+      }
+      return;
+    }
     const found = decorators(statement)
       .map((d) => read(d, VARIABLE_DECORATORS, "a variable"))
       .filter((d) => d !== null);
@@ -330,12 +372,28 @@ export function compile(source: string, file: string): Compiled {
     });
   }
 
-  // Things a rule must not do, and ones that would break replay.
+  const known = new Set<string>(BUILTINS);
+  const collect = (node: ts.Node) => {
+    const named = node as { name?: ts.Node };
+    if (named.name && ts.isIdentifier(named.name) && !ts.isPropertyAccessExpression(node)) known.add(named.name.text);
+    ts.forEachChild(node, collect);
+  };
+  collect(tree);
+
+  // Events sent, and things a rule must not do or that would break replay.
   const visit = (node: ts.Node) => {
     if (ts.isIdentifier(node) && Object.hasOwn(FORBIDDEN, node.text) && !declared.has(node.text)) {
       const parent = node.parent;
       const member = (ts.isPropertyAccessExpression(parent) && parent.name === node) || (ts.isPropertyAssignment(parent) && parent.name === node);
       if (!member) report(node.getStart(tree), FORBIDDEN[node.text]);
+    }
+    if (ts.isCallExpression(node) && node.expression.getText(tree) === "emit") {
+      const name = node.arguments[0] && ts.isStringLiteralLike(node.arguments[0]) ? node.arguments[0].text : "";
+      if (name && !meta.emits.some((e) => e.name === name)) meta.emits.push({ name, label: name, declared: false });
+    }
+    // A misspelled event would otherwise fail only when it is sent.
+    if (ts.isPropertyAccessExpression(node) && node.name.text === "emit" && ts.isIdentifier(node.expression) && !known.has(node.expression.text)) {
+      report(node.expression.getStart(tree), `there is no event called "${node.expression.text}"; declare it with const ${node.expression.text} = signal()`);
     }
     if (ts.isPropertyAccessExpression(node)) {
       const text = node.getText(tree);
@@ -352,6 +410,13 @@ export function compile(source: string, file: string): Compiled {
     const called = new RegExp(`\\b${info.name}\\b`, "g");
     if (meant && (source.match(called)?.length ?? 0) < 2) {
       problems.push({ file, line: info.line, column: 1, severity: "warning", message: `"${info.name}" is never called. Did you mean "${meant}"?` });
+    }
+  }
+
+  for (const info of meta.functions) {
+    if ((EVENTS as readonly string[]).includes(info.name)) meta.listens.push({ name: info.name, label: info.name, custom: false });
+    for (const name of info.on) {
+      if (!name.startsWith("button:") && !meta.listens.some((l) => l.name === name)) meta.listens.push({ name, label: labels.get(name) ?? name, custom: true });
     }
   }
 

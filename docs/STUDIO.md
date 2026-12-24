@@ -42,6 +42,14 @@ flowchart LR
 - The compiler uses the TypeScript 6 JavaScript API (`ts-parser`, about 24 MB), because
   TypeScript 7 has no stable one.
 
+## Events per object
+
+`signal()` declares a sent event; the compiler records `emits` and `listens`, and the
+service's project overview returns them per object type and per placed object (`events`).
+
+Not done: `interact`, `start` and `win` are in the spec but the engine does not send them
+yet (level code is not run either), so they are not offered.
+
 ## Security (OWASP)
 
 Covered by tests in `packages/studio/test`: loopback only; random token passed in the URL
@@ -59,7 +67,7 @@ Known gaps:
 
 ## Tests
 
-- `npm test`: 67 pass (compiler, world, formats, Studio service, existing suites).
+- `npm test`: 70 pass (compiler, world, formats, Studio service, existing suites).
 - `cargo test` in `host/`: 15 pass.
 - `samples/brawler`: 3 tests, type check and build pass; played in a browser (spring block,
   pause, hit boxes, watched value). Hits and knockouts are covered by tests only.

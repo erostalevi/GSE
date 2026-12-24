@@ -25,6 +25,13 @@ test("the brawler has no problems", async () => {
   assert.ok(files.includes("levels/arena.level.json"));
 });
 
+test("each object lists the events it can receive and the ones it sends", async () => {
+  const { events } = await (await openProject(await copy())).overview();
+  assert.deepEqual(events.spring.emits, [{ name: "bounced", label: "Bounced", declared: true }]);
+  assert.deepEqual(events.spring.listens.filter((e) => e.handled).map((e) => e.name), ["touch"]);
+  assert.deepEqual(events.hero.listens.map((e) => e.name), ["spawn", "tick", "touch", "leave", "hit", "destroy"]);
+});
+
 test("only game files can be read or written, and data is checked", async () => {
   const dir = await copy();
   const project = await openProject(dir);

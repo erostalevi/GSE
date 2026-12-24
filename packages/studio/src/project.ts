@@ -4,7 +4,7 @@
  */
 import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
-import { compile, EVENTS, setTunable, type Problem } from "@gse/compile";
+import { compile, EVENTS, setTunable, type Emitted, type Problem, type ScriptMeta } from "@gse/compile";
 import { parseEffects, parseFighter, parseLevel, parseObjectType, parseSheet, stringify } from "@gse/runtime/formats";
 
 export const MAX_BYTES = 8 * 1024 * 1024;
@@ -39,6 +39,35 @@ export function kindOf(path: string): FileKind {
   if (parts[0] === "code" && path.endsWith(".gse")) return "code";
   if (parts[0] === "assets" && ASSET.test(path)) return "asset";
   throw new StudioError(`not a file Studio can use: ${path}`, 403);
+}
+
+/**
+ * What an object's Events panel shows: the events it can receive and the ones it sends.
+ * Only events the engine really sends are offered; interact, start and win are not yet.
+ */
+export function eventsOf(
+  body: "none" | "sensor" | "dynamic",
+  fighter: boolean,
+  scripts: ScriptMeta[],
+  links: readonly string[] = [],
+) {
+  const builtIn = ["spawn", "tick", ...(body !== "none" || fighter ? ["touch", "leave", "hit"] : []), "destroy"];
+  // Fighters move and can be struck whatever their body says.
+  const listens = new Map(builtIn.map((name) => [name, { name, label: name, custom: false, handled: false }]));
+  for (const item of scripts.flatMap((s) => s.listens)) {
+    const known = listens.get(item.name);
+    if (known) known.handled = true;
+    else if (item.custom) listens.set(item.name, { ...item, handled: true });
+  }
+  for (const name of links) {
+    const known = listens.get(name);
+    if (known) known.handled = true;
+  }
+  const emits = new Map<string, Emitted>();
+  for (const item of scripts.flatMap((s) => s.emits)) {
+    if (!emits.get(item.name)?.declared) emits.set(item.name, item);
+  }
+  return { listens: [...listens.values()], emits: [...emits.values()] };
 }
 
 export async function openProject(root: string) {
@@ -156,7 +185,24 @@ export async function openProject(root: string) {
         }
       }
     }
-    return { files: list, scripts, problems };
+    // Per object type, and per placed object that differs from its type.
+    const events: Record<string, ReturnType<typeof eventsOf>> = {};
+    const metaOf = (code?: string) => (code && scripts[`code/${code}.gse`] ? [scripts[`code/${code}.gse`]] : []);
+    for (const [path, value] of data) {
+      if (!path.startsWith("objects/")) continue;
+      const type = value as ReturnType<typeof parseObjectType>;
+      const name = path.slice("objects/".length, -".object.json".length);
+      events[name] = eventsOf(type.body, !!type.fighter, metaOf(type.code), Object.keys(type.events ?? {}));
+      for (const [levelPath, level] of data) {
+        if (!levelPath.startsWith("levels/")) continue;
+        for (const object of (level as ReturnType<typeof parseLevel>).objects) {
+          if (object.type !== name || (!object.code && !object.events)) continue;
+          events[`${levelPath.slice("levels/".length, -".level.json".length)}/${object.id}`] = eventsOf(type.body, !!type.fighter,
+            [...metaOf(type.code), ...metaOf(object.code)], Object.keys({ ...type.events, ...object.events }));
+        }
+      }
+    }
+    return { files: list, scripts, problems, events };
   }
 
   /**

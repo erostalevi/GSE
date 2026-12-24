@@ -12,6 +12,7 @@ export const TICKS = 60;
 const DT = 1 / TICKS;
 const GRAVITY = 900;
 
+const BUILT_IN = ["spawn", "tick", "touch", "leave", "interact", "hit", "destroy", "start", "win"];
 export const BUTTONS = ["left", "right", "up", "down", "jump", "attack", "dash"] as const;
 export type Buttons = Partial<Record<(typeof BUTTONS)[number], boolean>>;
 
@@ -22,6 +23,8 @@ export interface ScriptModule {
     variables: { name: string; scope: string; group?: string; saved: boolean; local: boolean; watch?: string }[];
     functions: { name: string; every?: number; cooldown?: number; on: string[]; params: { name: string; default: unknown }[] }[];
     tunables: { name: string }[];
+    emits?: { name: string; label: string; declared: boolean }[];
+    listens?: { name: string; label: string; custom: boolean }[];
   };
   create?(gse: Record<string, unknown>): ScriptInstance;
   errors?: string[];
@@ -221,7 +224,10 @@ export function createWorld(options: WorldOptions) {
   const emit = (name: string, data?: unknown) => {
     const at = (data ?? running?.object) as { x?: number; y?: number } | undefined;
     output.push({ kind: "event", name, x: at?.x ?? 0, y: at?.y ?? 0, data });
+    const source = running?.object;
     queue.push(() => {
+      // Handlers linked to this one object in Studio; built in events are not sent this way.
+      if (source && !BUILT_IN.includes(name)) runLinks(source, name);
       for (const object of [...state.objects]) {
         for (const script of object.scripts) {
           for (const info of scripts[script]?.meta.functions ?? []) {
@@ -254,6 +260,7 @@ export function createWorld(options: WorldOptions) {
       },
     },
     emit,
+    signal: (name: string) => ({ emit: (data?: unknown) => emit(name, data) }),
     random,
     ref: () => "",
     destroy: (target?: Handle) => (target ?? (running && handle(running.object)))?.destroy(),
@@ -355,6 +362,10 @@ export function createWorld(options: WorldOptions) {
   /** Runs one event on an object: its scripts first, then the handlers linked in Studio. */
   function dispatch(object: WorldObject, event: string, args: unknown[] = []) {
     for (const script of object.scripts) call(object, script, event, args);
+    runLinks(object, event);
+  }
+
+  function runLinks(object: WorldObject, event: string) {
     for (const link of object.events[event] ?? []) {
       const [file, name] = link.handler.split(".");
       const script = `shared/${file}`;

@@ -101,6 +101,23 @@ test("handlers linked in Studio run with their parameters, and scripts cannot br
   assert.equal(errors.length, 2, errors.join("\n"));
 });
 
+test("a declared event runs the handlers linked to that one object", async () => {
+  const door = await script("objects/crate", `const opened = signal();\n@on("open") function open() { opened.emit(); }`);
+  const lights = await script("shared/lights", `export function on(target = ref()) { level.get(target).x += 1; }`);
+  const link = (target: string) => ({ opened: [{ handler: "lights.on", params: { target } }] });
+  const starter = await script("objects/lever", `function spawn() { level.get("a").send("open"); }`);
+  const world = createWorld({
+    level: level([
+      { id: "a", type: "crate", x: 0, y: 0, events: link("lamp") }, { id: "b", type: "crate", x: 40, y: 0, events: link("other") },
+      { id: "lamp", type: "plate", x: 100, y: 0 }, { id: "other", type: "plate", x: 200, y: 0, code: "objects/lever" },
+    ]),
+    types, scripts: { "objects/crate": door, "shared/lights": lights, "objects/lever": starter },
+  });
+  world.step();
+  world.step();
+  assert.deepEqual(world.state.objects.slice(2, 4).map((o) => o.x), [101, 200], "only door a's link ran");
+});
+
 test("same inputs, same result", () => {
   const run = () => {
     const world = createWorld({ level: level(), types, fighters, players: 2, seed: 9 });
