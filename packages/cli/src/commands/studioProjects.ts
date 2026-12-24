@@ -65,7 +65,7 @@ export async function createProject(name: string, template: string, parent = pro
     await writeFile(join(target, file), JSON.stringify(data, null, 2) + "\n");
   };
   await rewrite("manifest.gse.json", (m) => Object.assign(m, { name, id: `cl.gse.${name.replaceAll("-", "")}`, title: name, engine: version }));
-  await rewrite("package.json", (p) => Object.assign(p, { name, scripts: { serve: "vite", build: "vite build", typecheck: "tsc --noEmit" } }));
+  await rewrite("package.json", (p) => Object.assign(p, { name, scripts: { serve: "vite", build: "vite build", typecheck: "tsc --noEmit", "serve:master": "gse-master", "serve:server": "node server/main.ts" } }));
   if (template === "starter") {
     await rewrite("levels/arena.level.json", (level) => {
       const width = level.width as number;

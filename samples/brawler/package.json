@@ -10,11 +10,14 @@
     "serve": "vite",
     "build": "vite build",
     "test": "node --test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "serve:master": "gse-master",
+    "serve:server": "node server/main.ts"
   },
   "dependencies": {
     "@gse/runtime": "file:./.gse/packages/runtime",
-    "@gse/compile": "file:./.gse/packages/compile"
+    "@gse/compile": "file:./.gse/packages/compile",
+    "@gse/net": "file:./.gse/packages/net"
   },
   "devDependencies": {
     "vite": "^8.4.0",

@@ -10,6 +10,7 @@ import { parseEffects, parseFighter, parseLevel, parseObjectType, parseRows, par
 import { createEffects } from "./fx.ts";
 import { createInput } from "./input.ts";
 import { createLoop } from "./loop.ts";
+import { toBits, type Remote } from "./online.ts";
 import { applyPlayerLevel, toPlayerLevel, MAX_OBJECTS } from "./maker.ts";
 import { defaultStore } from "./save.ts";
 import { createScreen } from "./screen.ts";
@@ -26,6 +27,8 @@ export interface GameFiles {
   players?: number;
   /** Lets players build on the level with Tab. */
   maker?: boolean;
+  /** Show a match that runs on a server instead of simulating here. */
+  remote?: Remote;
   canvas?: HTMLCanvasElement;
   /** Pass `import.meta.hot` to keep the match while code is edited. */
   hot?: { on(event: string, run: () => void): void };
@@ -36,7 +39,7 @@ const STASH = "gse:state";
 const TINTS = ["", "#7f9cff", "#7bd88f", "#c792ea"];
 
 /** "../levels/arena.level.json" with folder "levels" gives "arena". */
-function byName<T>(files: Record<string, unknown>, folder: string, suffix: string, parse: (v: unknown, where: string) => T) {
+export function byName<T>(files: Record<string, unknown>, folder: string, suffix: string, parse: (v: unknown, where: string) => T) {
   const out: Record<string, T> = {};
   for (const [path, data] of Object.entries(files)) {
     const match = new RegExp(`(?:^|/)${folder}/(.+)\\.${suffix}\\.json$`).exec(path);
@@ -317,8 +320,23 @@ export async function runGame(files: GameFiles) {
     if (notice) context.fillText(notice, view.width / 2, view.height - 16);
   }
 
+  files.remote?.onOutput((output) => show([output]));
+
+  function follow(dt: number) {
+    if (input.wasPressed("mute")) audio.muted = !audio.muted;
+    if (input.wasPressed("boxes")) showBoxes = !showBoxes;
+    files.remote!.send({ buttons: toBits(buttons()[0]), restart: input.wasPressed("restart") });
+    const state = files.remote!.world();
+    if (state) world.restore(state);
+    particles.update(dt);
+    camera.update(dt);
+    camera.frame(world.state.objects.filter((o) => o.fighter && !o.fighter.out).map((o) => ({ x: o.x + o.w / 2, y: o.y })), 90, dt, 1.4);
+    input.endUpdate();
+  }
+
   function update(dt: number) {
     input.poll();
+    if (files.remote) return follow(dt);
     if (files.maker && input.wasPressed("build")) {
       building = !building;
       drawing = null;

@@ -9,6 +9,10 @@
   "app": {
     "port": 20092,
     "view": {"width":960,"height":540,"resizable":true,"fullscreen":false},
-    "capabilities": ["gamepad","storage","fullscreen"]
+    "capabilities": ["gamepad","storage","fullscreen","network"]
+  },
+  "multiplayer": {
+    "master": "https://master.example.com",
+    "allow-custom-server": false
   }
 }
