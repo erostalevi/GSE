@@ -370,3 +370,17 @@ test("level.volume reads and sets a volume between 0 and 1", async () => {
   assert.equal(world.state.hud.v.text, "0.5 1");
   assert.deepEqual(world.state.volume, { music: 0.25, effects: 1 });
 });
+
+test("draw order, opacity and blend are read, and a click takes the one drawn on top", async () => {
+  const hit = await script("objects/eye", `function onClick() { hud("hit", self.id); self.alpha = 3; }`);
+  const kinds = {
+    over: parseObjectType({ format: 1, w: 16, h: 16, order: 5, alpha: 0.5, blend: "add", code: "objects/eye" }),
+    under: parseObjectType({ format: 1, w: 16, h: 16, code: "objects/eye" }),
+  };
+  assert.deepEqual([kinds.over.order, kinds.over.alpha, kinds.over.blend], [5, 0.5, "add"]);
+  assert.throws(() => parseObjectType({ format: 1, w: 1, h: 1, order: 101 }));
+  const world = createWorld({ level: level([{ id: "top", type: "over", x: 0, y: 0 }, { id: "low", type: "under", x: 0, y: 0 }]), types: kinds, scripts: { "objects/eye": hit } });
+  world.step({ 0: { buttons: {}, pointer: { x: 4, y: 4, down: true } } });
+  assert.equal(world.state.hud.hit.text, "top");
+  assert.equal(world.state.objects[0].alpha, 1);
+});

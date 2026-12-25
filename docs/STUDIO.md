@@ -398,3 +398,20 @@ player's input, so a menu object works on its own (before, they read nothing).
 a settings menu. It is kept per device (`gse:volume`), outside save slots. 1 is the game's
 own mix (music plays at 0.35 of full scale). **Limit.** Online it is not applied: the value
 is in the shared world. **Tests.** `world.test.ts`.
+
+## Draw order and blending
+
+**Goal.** Water and foliage in front of a character, translucency and glows.
+
+| Addition | Where | Meaning |
+|---|---|---|
+| layer kind `front` | level | drawn after objects, never collides |
+| `alpha` 0 to 1 | layer, object type, `self.alpha` | translucency |
+| `order` -100 to 100 | object type, `self.order` | higher draws later |
+| `blend: "add"` | object type | brightens what is behind |
+| `speedY`, `y` | level background | vertical parallax and placement |
+
+All optional. A click takes the object drawn on top. Studio edits layer opacity, and the
+type's opacity, order and glow; `speedY` and `y` are edited in the level file. **Risk.**
+Large translucent layers cost frame time; not measured in a webview. **Tests.**
+`world.test.ts`.

@@ -52,7 +52,10 @@ export interface PlacedObject {
 
 export interface Layer {
   name: string;
-  kind: "background" | "solid" | "oneway" | "decor";
+  /** `front` is drawn over the objects and never collides. */
+  kind: "background" | "solid" | "oneway" | "decor" | "front";
+  /** 0 to 1; 1 when not given. */
+  alpha?: number;
   /** One line per row, comma separated. 0 is empty, otherwise a tileset frame plus one. */
   rows: string[];
   /** Neither drawn nor solid until a script shows it: `level.showLayer`. */
@@ -72,7 +75,8 @@ export interface Level {
   height: number;
   tileSize: number;
   color: string;
-  backgrounds: { image: string; speed: number }[];
+  /** `speed` and `speedY` are the share of the camera's movement; `y` places the top. */
+  backgrounds: { image: string; speed: number; speedY?: number; y?: number }[];
   tileset: string;
   layers: Layer[];
   objects: PlacedObject[];
@@ -103,6 +107,12 @@ export interface ObjectType {
   placeable?: boolean;
   /** Keeps running after `level.pause(true)`: menus and dialogue. */
   whilePaused?: boolean;
+  /** 0 to 1. */
+  alpha?: number;
+  /** -100 to 100; higher draws later. */
+  order?: number;
+  /** "add" brightens what is behind, for glows. */
+  blend?: "add";
 }
 
 /** The actions a game has and the keys, mouse or gamepad buttons of each player. */
@@ -246,10 +256,10 @@ export function parseLevel(v: unknown, where = "level"): Level {
     const at = `${where}.layers[${n}]`;
     const layer = object(l, at);
     const kind = layer.kind;
-    if (kind !== "background" && kind !== "solid" && kind !== "oneway" && kind !== "decor") fail(at, "unknown layer kind");
+    if (kind !== "background" && kind !== "solid" && kind !== "oneway" && kind !== "decor" && kind !== "front") fail(at, "unknown layer kind");
     const rows = list(layer.rows, at, height) as string[];
     parseRows(rows, width, height, at);
-    return { name: text(layer.name, at), kind: kind as Layer["kind"], rows, ...(layer.hidden === true && { hidden: true }) };
+    return { name: text(layer.name, at), kind: kind as Layer["kind"], rows, ...(layer.hidden === true && { hidden: true }), ...(layer.alpha !== undefined && { alpha: num(layer.alpha, `${at}.alpha`, 0, 1) }) };
   });
   const ids = new Set<string>();
   const objects = list(d.objects ?? [], `${where}.objects`, 2000).map((o, n) => {
@@ -272,7 +282,11 @@ export function parseLevel(v: unknown, where = "level"): Level {
     color: /^#[0-9a-fA-F]{3,8}$/.test(color) ? color : fail(where, "color must look like #223344"),
     backgrounds: list(d.backgrounds ?? [], where, 8).map((b) => {
       const layer = object(b, where);
-      return { image: safePath(layer.image, where), speed: num(layer.speed ?? 0, where, 0, 2) };
+      return {
+        image: safePath(layer.image, where), speed: num(layer.speed ?? 0, where, 0, 2),
+        ...(layer.speedY !== undefined && { speedY: num(layer.speedY, where, 0, 2) }),
+        ...(layer.y !== undefined && { y: num(layer.y, where) }),
+      };
     }),
     tileset: safePath(d.tileset, `${where}.tileset`),
     layers, objects,
@@ -306,6 +320,9 @@ export function parseObjectType(v: unknown, where = "object"): ObjectType {
   if (d.gravity !== undefined) type.gravity = num(d.gravity, `${where}.gravity`, -10, 10);
   if (d.placeable) type.placeable = true;
   if (d.whilePaused === true) type.whilePaused = true;
+  if (d.alpha !== undefined) type.alpha = num(d.alpha, `${where}.alpha`, 0, 1);
+  if (d.order !== undefined) type.order = num(d.order, `${where}.order`, -100, 100);
+  if (d.blend === "add") type.blend = "add";
   return type;
 }
 

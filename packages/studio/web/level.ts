@@ -135,15 +135,17 @@ function draw() {
     context.restore();
   }
   const tiles = sheetOf(app, level.tileset);
-  level.layers.forEach((l, index) => {
+  const drawLayer = (front: boolean) => level.layers.forEach((l, index) => {
+    if ((l.kind === "front") !== front) return;
     const cells = stroke && index === layer ? stroke.grid : readLayer(l.rows);
-    context.globalAlpha = layer >= 0 && index !== layer ? 0.45 : 1;
+    context.globalAlpha = (l.alpha ?? 1) * (layer >= 0 && index !== layer ? 0.45 : 1);
     cells.forEach((row, y) => row.forEach((value, x) => {
       const frame = value ? tiles?.frames[value - 1] : undefined;
       if (frame) drawFrame(context, tiles!, frame, x * size, y * size, draw);
     }));
     context.globalAlpha = 1;
   });
+  drawLayer(false);
 
   if (grid && zoom >= 1) {
     context.strokeStyle = "rgba(255,255,255,0.07)";
@@ -172,6 +174,7 @@ function draw() {
     }
   }
 
+  drawLayer(true);
   context.lineWidth = 1 / zoom;
   context.setLineDash([6 / zoom, 4 / zoom]);
   context.strokeStyle = "#6f8cff";
@@ -361,8 +364,8 @@ async function createLevel() {
 async function createLayer() {
   const name = await askName("Name of the new layer");
   if (!name) return;
-  const kind = await askName("Kind: solid, oneway, decor or background", "decor");
-  if (kind !== "solid" && kind !== "oneway" && kind !== "decor" && kind !== "background") return kind && toast("Not a layer kind", true);
+  const kind = await askName("Kind: solid, oneway, decor, background or front", "decor");
+  if (kind !== "solid" && kind !== "oneway" && kind !== "decor" && kind !== "background" && kind !== "front") return kind && toast("Not a layer kind", true);
   void editLevel(app, (l) => l.layers.push({ name, kind, rows: writeLayer(Array.from({ length: l.height }, () => Array(l.width).fill(0))) }));
 }
 
@@ -442,6 +445,11 @@ function inspector(object: PlacedObject): Node[] {
       h("label", { class: "field" }, h("span", {}, "placeable in game"), h("input", {
         type: "checkbox", checked: !!type?.placeable, onChange: () => void app.project.edit<ObjectType>(typePath(object.type), (t) => (t.placeable ? delete t.placeable : (t.placeable = true))),
       })),
+      field("opacity", type?.alpha ?? 1, (v: number) => void app.project.edit<ObjectType>(typePath(object.type), (t) => (t.alpha = Math.max(0, Math.min(1, v)))), { min: 0, max: 1 }),
+      field("draw order", type?.order ?? 0, (v: number) => void app.project.edit<ObjectType>(typePath(object.type), (t) => (t.order = Math.max(-100, Math.min(100, v)))), { min: -100, max: 100 }),
+      h("label", { class: "field" }, h("span", {}, "glows (additive)"), h("input", {
+        type: "checkbox", checked: type?.blend === "add", onChange: () => void app.project.edit<ObjectType>(typePath(object.type), (t) => (t.blend ? delete t.blend : (t.blend = "add"))),
+      })),
       h("label", { class: "field" }, h("span", {}, "runs while paused"), h("input", {
         type: "checkbox", checked: !!type?.whilePaused, onChange: () => void app.project.edit<ObjectType>(typePath(object.type), (t) => (t.whilePaused ? delete t.whilePaused : (t.whilePaused = true))),
       })),
@@ -493,6 +501,11 @@ export function levelView(target: App): View {
         field("gravity", level.gravity ?? 900, (v) => void editLevel(app, (l) => (l.gravity = v)), { min: -10000, max: 10000 }),
         h("button", { class: "outline", onClick: () => void addLevelScript() }, level.code ? "Open level script" : "Add level script")),
       ...(layer >= 0 ? [section(`Layer: ${level.layers[layer].name}`, null,
+        field("opacity", level.layers[layer].alpha ?? 1, (v: number) => void editLevel(app, (at) => {
+          const alpha = Math.max(0, Math.min(1, v));
+          if (alpha === 1) delete at.layers[layer].alpha;
+          else at.layers[layer].alpha = alpha;
+        }), { min: 0, max: 1 }),
         field("starts hidden", !!level.layers[layer].hidden, (v: boolean) => void editLevel(app, (at) => {
           if (v) at.layers[layer].hidden = true;
           else delete at.layers[layer].hidden;

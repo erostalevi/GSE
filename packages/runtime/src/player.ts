@@ -18,7 +18,7 @@ import { defaultStore } from "./save.ts";
 import { createScreen } from "./screen.ts";
 import { systemBindings, type SystemKey } from "./system.ts";
 import { wrapText } from "./text.ts";
-import { clipFrame, createWorld, LEVEL, TICKS, type Output, type PlayerInput, type ScriptModule, type WorldObject, type WorldState } from "./world.ts";
+import { clipFrame, createWorld, drawOrder, LEVEL, TICKS, type Output, type PlayerInput, type ScriptModule, type WorldObject, type WorldState } from "./world.ts";
 
 export interface GameFiles {
   /** `import.meta.glob` results, keyed by path: levels, objects, sheets, fx, input. */
@@ -588,7 +588,12 @@ export async function runGame(files: GameFiles) {
       screen.context.fillRect(object.x, object.y, object.w, object.h);
       return;
     }
+    const { context } = screen;
+    context.globalAlpha = object.alpha;
+    context.globalCompositeOperation = types[object.type].blend === "add" ? "lighter" : "source-over";
     drawFrame(sheet, clipFrame(sheet, object.clip, world.state.tick - object.clipSince), x, y, object.facing < 0, object.tint);
+    context.globalAlpha = 1;
+    context.globalCompositeOperation = "source-over";
   }
 
   function drawHud() {
@@ -628,12 +633,20 @@ export async function runGame(files: GameFiles) {
       const image = images.get(background.image);
       if (!image) continue;
       const shift = -((camera.x * background.speed) % image.width);
-      for (let x = shift - image.width; x < view.width + image.width; x += image.width) context.drawImage(image, x, view.height - image.height);
+      const top = Math.round((background.y ?? view.height - image.height) - (camera.y - view.height / 2) * (background.speedY ?? 0));
+      for (let x = shift - image.width; x < view.width + image.width; x += image.width) context.drawImage(image, x, top);
     }
     camera.draw(context, () => {
-      for (const layer of layers) context.drawImage(layer, 0, 0);
-      for (const object of world.state.objects) drawObject(object);
+      const drawKind = (front: boolean) => board.layers.forEach((layer, i) => {
+        if ((layer.kind === "front") !== front || !layers[i]) return;
+        context.globalAlpha = layer.alpha ?? 1;
+        context.drawImage(layers[i], 0, 0);
+        context.globalAlpha = 1;
+      });
+      drawKind(false);
+      for (const object of drawOrder(world.state.objects)) drawObject(object);
       particles.draw(context);
+      drawKind(true);
       if (showBoxes) {
         context.lineWidth = 0.5;
         for (const object of world.state.objects) {

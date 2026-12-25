@@ -89,6 +89,8 @@ export interface WorldObject {
   /** Falls through one way tiles while true. */
   drop: boolean;
   tint: string;
+  alpha: number;
+  order: number;
   props: Record<string, unknown>;
   groups: string[];
   scripts: string[];
@@ -184,6 +186,9 @@ export interface Box {
 }
 
 export const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/** Objects as they are drawn: by `order`, and by age within one order. */
+export const drawOrder = <T extends { order: number }>(objects: readonly T[]) => [...objects].sort((a, b) => a.order - b.order);
 
 /** A box given relative to the feet, facing right. */
 export const placeBox = (object: WorldObject, [x, y, w, h]: BoxTuple): Box => ({
@@ -309,6 +314,8 @@ export function createWorld(options: WorldOptions) {
       get gravity() { return object.gravity; }, set gravity(v: number) { object.gravity = v; },
       get drop() { return object.drop; }, set drop(v: boolean) { object.drop = !!v; },
       get tint() { return object.tint; }, set tint(v: string) { object.tint = String(v).slice(0, 30); },
+      get alpha() { return object.alpha; }, set alpha(v: number) { if (Number.isFinite(v)) object.alpha = Math.max(0, Math.min(1, v)); },
+      get order() { return object.order; }, set order(v: number) { if (Number.isFinite(v)) object.order = Math.max(-100, Math.min(100, v)); },
       /** Setting it starts that animation, unless it is already playing. */
       get clip() { return object.clip; }, set clip(v: string) { setClip(object, String(v)); },
       play(clip: string) { setClip(object, clip, true); },
@@ -627,7 +634,7 @@ export function createWorld(options: WorldOptions) {
     const object: WorldObject = {
       id: placed.id, type: placed.type, x: placed.x, y: placed.y, w: type.w, h: type.h, vx: 0, vy: 0, facing: 1,
       body: type.body, player, ground: false, visible: true,
-      clip: type.clip ?? "idle", clipSince: state.tick, gravity: type.gravity ?? 1, drop: false, tint: "",
+      clip: type.clip ?? "idle", clipSince: state.tick, gravity: type.gravity ?? 1, drop: false, tint: "", alpha: type.alpha ?? 1, order: type.order ?? 0,
       props: structuredClone({ ...type.props, ...placed.props }),
       groups: [...(type.groups ?? []), ...(placed.groups ?? [])],
       scripts: [...new Set(scriptList)],
@@ -795,7 +802,7 @@ export function createWorld(options: WorldOptions) {
       if (input.pointer?.down && !earlier?.pointer?.down) {
         const { x, y } = input.pointer;
         // The one drawn last is on top.
-        const top = [...state.objects].reverse().find((o) => o.visible && o.type !== LEVEL && takes(o) && overlaps(o, { x, y, w: 1, h: 1 }));
+        const top = drawOrder(state.objects).reverse().find((o) => o.visible && o.type !== LEVEL && takes(o) && overlaps(o, { x, y, w: 1, h: 1 }));
         if (top) dispatch(top, "onClick", [Number(player)]);
       }
     }
