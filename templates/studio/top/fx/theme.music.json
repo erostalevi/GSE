@@ -1,0 +1,315 @@
+{
+  "format": 1,
+  "bpm": 88,
+  "beats": 4,
+  "key": "A",
+  "scale": "minor",
+  "instruments": {
+    "lead": {
+      "name": "lead",
+      "wave": "square",
+      "env": [
+        0.01,
+        0.1,
+        0.5,
+        0.12
+      ],
+      "cutoff": 3500
+    },
+    "low": {
+      "name": "low",
+      "wave": "triangle",
+      "env": [
+        0.005,
+        0.1,
+        0.8,
+        0.08
+      ]
+    },
+    "soft": {
+      "name": "soft",
+      "wave": "saw",
+      "env": [
+        0.1,
+        0.2,
+        0.6,
+        0.3
+      ],
+      "cutoff": 1800
+    },
+    "tick": {
+      "name": "tick",
+      "wave": "noise",
+      "env": [
+        0,
+        0.05,
+        0,
+        0.02
+      ],
+      "cutoff": 7000
+    }
+  },
+  "tracks": {
+    "melody": {
+      "name": "melody",
+      "instrument": "lead",
+      "gain": 0.6,
+      "pan": 0.2
+    },
+    "bass": {
+      "name": "bass",
+      "instrument": "low",
+      "gain": 0.8,
+      "pan": 0
+    },
+    "chords": {
+      "name": "chords",
+      "instrument": "soft",
+      "gain": 0.35,
+      "pan": -0.2
+    },
+    "drums": {
+      "name": "drums",
+      "instrument": "tick",
+      "gain": 0.4,
+      "pan": 0
+    }
+  },
+  "trackOrder": [
+    "melody",
+    "bass",
+    "chords",
+    "drums"
+  ],
+  "loops": {
+    "tune": {
+      "name": "tune",
+      "track": "melody",
+      "bars": 2,
+      "follow": "none",
+      "notes": [
+        {
+          "id": "n0",
+          "at": 0,
+          "len": 192,
+          "pitch": 69,
+          "vel": 0.8
+        },
+        {
+          "id": "n1",
+          "at": 192,
+          "len": 96,
+          "pitch": 72,
+          "vel": 0.8
+        },
+        {
+          "id": "n2",
+          "at": 288,
+          "len": 96,
+          "pitch": 71,
+          "vel": 0.8
+        },
+        {
+          "id": "n3",
+          "at": 384,
+          "len": 192,
+          "pitch": 76,
+          "vel": 0.8
+        },
+        {
+          "id": "n4",
+          "at": 576,
+          "len": 192,
+          "pitch": 72,
+          "vel": 0.8
+        }
+      ]
+    },
+    "walk": {
+      "name": "walk",
+      "track": "bass",
+      "bars": 1,
+      "follow": "chord",
+      "notes": [
+        {
+          "id": "n5",
+          "at": 0,
+          "len": 72,
+          "pitch": 0,
+          "vel": 0.8
+        },
+        {
+          "id": "n6",
+          "at": 96,
+          "len": 72,
+          "pitch": 0,
+          "vel": 0.8
+        },
+        {
+          "id": "n7",
+          "at": 192,
+          "len": 72,
+          "pitch": 2,
+          "vel": 0.8
+        },
+        {
+          "id": "n8",
+          "at": 288,
+          "len": 72,
+          "pitch": 0,
+          "vel": 0.8
+        }
+      ]
+    },
+    "pad": {
+      "name": "pad",
+      "track": "chords",
+      "bars": 1,
+      "follow": "chord",
+      "notes": [
+        {
+          "id": "n9",
+          "at": 0,
+          "len": 384,
+          "pitch": 3,
+          "vel": 0.6
+        },
+        {
+          "id": "n10",
+          "at": 0,
+          "len": 384,
+          "pitch": 4,
+          "vel": 0.6
+        },
+        {
+          "id": "n11",
+          "at": 0,
+          "len": 384,
+          "pitch": 5,
+          "vel": 0.6
+        }
+      ]
+    },
+    "beat": {
+      "name": "beat",
+      "track": "drums",
+      "bars": 1,
+      "follow": "none",
+      "notes": [
+        {
+          "id": "n12",
+          "at": 0,
+          "len": 8,
+          "pitch": 72,
+          "vel": 0.9
+        },
+        {
+          "id": "n13",
+          "at": 48,
+          "len": 8,
+          "pitch": 72,
+          "vel": 0.4
+        },
+        {
+          "id": "n14",
+          "at": 96,
+          "len": 8,
+          "pitch": 72,
+          "vel": 0.9
+        },
+        {
+          "id": "n15",
+          "at": 144,
+          "len": 8,
+          "pitch": 72,
+          "vel": 0.4
+        },
+        {
+          "id": "n16",
+          "at": 192,
+          "len": 8,
+          "pitch": 72,
+          "vel": 0.9
+        },
+        {
+          "id": "n17",
+          "at": 240,
+          "len": 8,
+          "pitch": 72,
+          "vel": 0.4
+        },
+        {
+          "id": "n18",
+          "at": 288,
+          "len": 8,
+          "pitch": 72,
+          "vel": 0.9
+        },
+        {
+          "id": "n19",
+          "at": 336,
+          "len": 8,
+          "pitch": 72,
+          "vel": 0.4
+        }
+      ]
+    }
+  },
+  "sections": {
+    "intro": {
+      "name": "intro",
+      "bars": 4,
+      "loops": {
+        "walk": true,
+        "pad": true
+      },
+      "chords": {
+        "0": "i",
+        "4": "VI",
+        "8": "III",
+        "12": "VII"
+      }
+    },
+    "main": {
+      "name": "main",
+      "bars": 4,
+      "loops": {
+        "tune": true,
+        "walk": true,
+        "pad": true,
+        "beat": true
+      },
+      "chords": {
+        "0": "i",
+        "4": "VI",
+        "8": "III",
+        "12": "VII"
+      }
+    }
+  },
+  "progression": [
+    "intro",
+    "main"
+  ],
+  "loopFrom": 1,
+  "intensity": [
+    {
+      "id": "full",
+      "name": "full",
+      "gains": {
+        "melody": 1,
+        "bass": 1,
+        "chords": 1,
+        "drums": 1
+      }
+    },
+    {
+      "id": "calm",
+      "name": "calm",
+      "gains": {
+        "bass": 0.7,
+        "chords": 1
+      }
+    }
+  ]
+}

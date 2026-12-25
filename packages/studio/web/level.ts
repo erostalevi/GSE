@@ -500,7 +500,7 @@ export function levelView(target: App): View {
         field("width", level.width, (v) => resize(v, level.height), { min: 1, max: 2000 }),
         field("height", level.height, (v) => resize(level.width, v), { min: 1, max: 2000 }),
         field("color", level.color, (v) => void editLevel(app, (l) => (l.color = v))),
-        choose("music", level.music ?? "", ["", ...app.project.overview.files.filter((f) => /\.(ogg|mp3|wav)$/.test(f))], (v) => void editLevel(app, (l) => (v ? (l.music = v) : delete l.music))),
+        choose("music", level.music ?? "", ["", ...app.project.overview.files.filter((f) => /\.(ogg|mp3|wav|music\.json)$/.test(f))], (v) => void editLevel(app, (l) => (v ? (l.music = v) : delete l.music))),
         field("gravity", level.gravity ?? 900, (v) => void editLevel(app, (l) => (l.gravity = v)), { min: -10000, max: 10000 }),
         h("button", { class: "outline", onClick: () => void addLevelScript() }, level.code ? "Open level script" : "Add level script")),
       ...(layer >= 0 ? [section(`Layer: ${level.layers[layer].name}`, null,

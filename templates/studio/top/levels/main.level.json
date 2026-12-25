@@ -6,6 +6,7 @@
   "color": "#10121f",
   "tileset": "tiles",
   "backgrounds": [],
+  "music": "fx/theme.music.json",
   "gravity": 0,
   "layers": [
     {

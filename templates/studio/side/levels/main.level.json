@@ -11,6 +11,7 @@
       "speed": 0.2
     }
   ],
+  "music": "fx/theme.music.json",
   "gravity": 900,
   "layers": [
     {

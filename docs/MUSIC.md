@@ -49,3 +49,24 @@ level screen cannot pick a song from its menu yet.
 
 **Tests.** `music.test.ts` (fake audio context), `music-world.test.ts`. All six waves were
 rendered with the browser's offline audio, without playing.
+
+## MIDI files and example songs (parts of M4 and M8)
+
+**Objective.** Bring music in from other programs and give new projects something to start
+from.
+
+**MIDI.** `studio/web/midi.ts` reads format 0 and 1 and writes format 1, as in spec §6.1.
+No screen calls it yet; the composer will. Reading keeps the first tempo and meter, turns
+channel 10 into noise, takes at most 16 tracks and reports what it left out. Files over
+2 MB, frame timed files and damaged files are refused, and the result goes through
+`parseSong`.
+
+**Examples.** Both Studio templates start with `fx/theme.music.json`, set as the main
+level's music: an intro, a looping main section and the intensities `full` and `calm`.
+Written for GSE, under the repository's licence. Instrument preset files are not separate:
+the songs' instruments and the MIDI presets are what there is.
+
+**Also.** The level screen's `music` menu now lists songs.
+
+**Tests.** `midi.test.ts`; the template test fails if a song is invalid. Not tried: a `.mid`
+from another program, or opening an export in one. Nobody has heard the example songs.

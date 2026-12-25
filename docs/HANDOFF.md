@@ -71,4 +71,9 @@ by a person (sound, painting at high resolution, Windows).
   are never deleted; export writes PNG and JSON only. Not verified by a person: painting at
   1024 px and above, history size, softness, a game drawing a painted sprite, a guest
   session, dropping files, Windows.
-- **Music:** not started. Its screen mock-up needs approval first.
+- **Music:** built: song format, playback, `level.music` and script calls, intensities and
+  section jumps (M1, M2, M6), MIDI read and write (part of M4), example songs (part of M8).
+  Waiting on approval of the composer screen mock-up: M3, M5 and M7's screens, MIDI
+  import and export buttons, WAV export. See [MUSIC.md](MUSIC.md). Not verified by a
+  person: any sound, drift, hidden windows, the system webviews, a `.mid` from another
+  program.
