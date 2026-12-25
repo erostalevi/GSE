@@ -482,3 +482,34 @@ stopped by the service; the tools are not greyed out. Not tried with two people 
 
 **Tests.** `art.test.ts`. By hand in a browser: new sprite, pencil, rect, mirror, fill,
 layer, duplicate frame, undo.
+
+## Atlas screen (sprite creator, step S3)
+
+**Objective.** Pack drawings and imported PNGs into pages a game loads. Sprites tab, `Atlas`.
+
+**What it does.** New atlas, add inputs (`+` or drop PNG files), `padding`, `extrude`,
+`maxSize`, Rebuild, page view with frame outlines, "Edit drawing" from a frame. The atlas is
+a sheet with an `atlas` block (recipe and a hash of what it was built from), so levels and
+objects use it like any sheet. Each new input gets a clip with its frames.
+
+```
+inputs -> pack() -> assets/atlases/<name>-<page>.png
+                 -> rebuilt() keeps frame numbers by name (clips, boxes, tile numbers)
+Problems: hash of options + inputs != atlas.hash -> "out of date"
+```
+
+**Files.** `studio/src/pack.ts` (pure, shared by the page and the service; the spec had it
+under `web/`), `studio/web/atlas.ts`, `runtime/src/formats.ts` (`atlas`, frame `name`),
+`studio/src/project.ts`, `core.ts` (a replaced picture is fetched again).
+
+**Security.** A PNG's size is read from its header before decoding, up to 4096. Inputs and
+`maxSize` are validated by `parseSheet`.
+
+**Risks.** Pages over 8 MB are refused until the upload limit is raised with high resolution
+art (S4). Removing an input drops it from clips at the next rebuild; a level that paints
+with a removed tile shows nothing there, with no warning. A build is several saves, so undo
+does not put an atlas back in one step; rebuild instead. Pictures changed outside Studio
+may show the old version until reload.
+
+**Tests.** `pack.test.ts`. By hand in a browser: new atlas, three inputs, rebuild. Not
+tried: a game drawing from a built atlas, extrude, several pages on screen, dropping files.

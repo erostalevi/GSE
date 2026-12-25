@@ -2,10 +2,12 @@
  * The operations Studio performs on a game folder. No HTTP here. Only game data can be
  * changed: never package.json, build settings or source outside `code/`.
  */
+import { createHash } from "node:crypto";
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import { compile, EVENTS, setTunable, type Emitted, type Problem, type ScriptMeta } from "@gse/compile";
+import { buildKey } from "./pack.ts";
 import { parseArt } from "@gse/runtime/pixels";
 import { parseEffects, parseInput, parseLevel, parseObjectType, parseSheet, stringify } from "@gse/runtime/formats";
 
@@ -215,7 +217,18 @@ export async function openProject(root: string, around: Around = (_, change) => 
         }
       }
       if (path.startsWith("sheets/")) {
-        for (const image of (value as ReturnType<typeof parseSheet>).images) if (!list.includes(image)) note(path, `${image} is missing`);
+        const sheet = value as ReturnType<typeof parseSheet>;
+        for (const image of sheet.images) if (!list.includes(image)) note(path, `${image} is missing`);
+        if (sheet.atlas) {
+          const inputs = sheet.atlas.inputs;
+          const missing = inputs.filter((input) => !list.includes(input));
+          for (const input of missing) note(path, `the atlas input ${input} is missing`);
+          if (!missing.length && inputs.length) {
+            const digests = await Promise.all(inputs.map(async (input) => createHash("sha256").update(await read(input)).digest("hex")));
+            const hash = createHash("sha256").update(buildKey(sheet.atlas, digests)).digest("hex");
+            if (hash !== sheet.atlas.hash) note(path, "the atlas is out of date; open it in Sprites, Atlas, and rebuild", "warning");
+          }
+        }
       }
       if (path.startsWith("levels/")) {
         for (const object of (value as ReturnType<typeof parseLevel>).objects) {

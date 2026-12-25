@@ -255,6 +255,8 @@ export function createProject(onChange: () => void) {
     write,
     async upload(path: string, file: Blob) {
       await api("PUT", `file?path=${encodeURIComponent(path)}`, file);
+      images.delete(path);
+      versions.set(path, (versions.get(path) ?? 0) + 1);
       await load();
     },
     undo: () => step(done, undone, "after", "before"),
@@ -294,13 +296,16 @@ export function picture(path: string, ready: () => void): HTMLImageElement | HTM
 }
 
 const images = new Map<string, HTMLImageElement>();
+/** How often a picture was replaced, so it is fetched again. */
+const versions = new Map<string, number>();
 /** A project image, loading on first use; `ready` is called when it arrives. */
 export function image(path: string, ready: () => void): HTMLImageElement {
   let found = images.get(path);
   if (!found) {
     found = new Image();
     found.onload = ready;
-    found.src = fileUrl(path);
+    const version = versions.get(path);
+    found.src = fileUrl(path) + (version ? `&v=${version}` : "");
     images.set(path, found);
   }
   return found;

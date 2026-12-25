@@ -11,6 +11,8 @@ export interface SheetFrame {
   y: number;
   w: number;
   h: number;
+  /** What an atlas build matches frames by. */
+  name?: string;
   /** Named areas, relative to the anchor, facing right. What a name means is up to the game. */
   boxes?: TaggedBox[];
 }
@@ -39,6 +41,17 @@ export interface Sheet {
   scale?: number;
   /** Filtered scaling instead of hard pixel edges. */
   smooth?: boolean;
+  /** Set on a sheet whose pages Studio builds from drawings and PNGs. */
+  atlas?: AtlasBuild;
+}
+
+export interface AtlasBuild {
+  padding: number;
+  extrude: number;
+  maxSize: number;
+  inputs: string[];
+  /** Of what the pages were last built from. */
+  hash?: string;
 }
 
 /** A frame's size in game units. */
@@ -199,6 +212,17 @@ function header(v: unknown, where: string): Json {
   return data.format === 1 ? data : fail(where, `unsupported format: ${String(data.format)}`);
 }
 
+function atlas(v: unknown, where: string): AtlasBuild {
+  const d = object(v, where);
+  return {
+    padding: int(d.padding ?? 1, `${where}.padding`, 0, 16),
+    extrude: int(d.extrude ?? 0, `${where}.extrude`, 0, 8),
+    maxSize: int(d.maxSize ?? 2048, `${where}.maxSize`, 64, 4096),
+    inputs: list(d.inputs ?? [], `${where}.inputs`, 500).map((p) => safePath(p, `${where}.inputs`)),
+    ...(d.hash !== undefined && { hash: text(d.hash, `${where}.hash`, 64) }),
+  };
+}
+
 export function parseSheet(v: unknown, where = "sheet"): Sheet {
   const d = header(v, where);
   const images = list(d.images, `${where}.images`, 500).map((p) => safePath(p, `${where}.images`));
@@ -210,6 +234,7 @@ export function parseSheet(v: unknown, where = "sheet"): Sheet {
       x: int(frame.x, `${at}.x`), y: int(frame.y, `${at}.y`),
       w: int(frame.w, `${at}.w`, 1, 4096), h: int(frame.h, `${at}.h`, 1, 4096),
     };
+    if (frame.name !== undefined) out.name = text(frame.name, `${at}.name`);
     if (frame.boxes) {
       out.boxes = list(frame.boxes, at, 16).map((b) => {
         const item = object(b, at);
@@ -233,6 +258,7 @@ export function parseSheet(v: unknown, where = "sheet"): Sheet {
     format: 1, images, frames, clips, anchor: d.anchor ? pair(d.anchor, `${where}.anchor`) : [0.5, 1],
     ...(d.scale !== undefined && { scale: num(d.scale, `${where}.scale`, 0.05, 64) }),
     ...(d.smooth === true && { smooth: true }),
+    ...(d.atlas !== undefined && { atlas: atlas(d.atlas, `${where}.atlas`) }),
   };
 }
 

@@ -3,6 +3,7 @@ import { frameSize, gridSheet, looseSheet, tagColor, xmlSheet, type BoxTuple, ty
 import { MAX_ART_SIZE } from "@gse/runtime/pixels";
 import { sheetOf, sheetPath, type App, type View } from "./app.ts";
 import { drawingOf, drawingSheet, newArt } from "./art.ts";
+import { atlasView } from "./atlas.ts";
 import { ask, askName, choose as select, field, h, item, menu, plus, section, toast } from "./core.ts";
 import { drawKey, drawView } from "./draw.ts";
 import { drawFrame } from "./level.ts";
@@ -243,8 +244,18 @@ export function spritesView(target: App): View {
     const frame = drawingOf(sheetOf(app, name)) ? sheetOf(app, name)!.frames[0] : undefined;
     return item(name, name === chosen.sheet, () => (choose(name), app.render()), frame ? `${frame.w}×${frame.h}` : `clips ${Object.keys(sheetOf(app, name)?.clips ?? {}).length}`);
   }));
+  const tabs = h("div", { class: "tabs modes" }, MODE_TABS.map((m) => h("button", { "aria-pressed": String(screen === m), onClick: () => ((screen = m), app.render()) }, m)));
+  if (screen === "Atlas") {
+    return { ...atlasView(app, (path) => {
+      const found = app.project.list("sheets", ".sheet.json").find((n) => drawingOf(sheetOf(app, n)) === path);
+      if (!found) return toast("No sheet shows that drawing on its own", true);
+      choose(found);
+      screen = "Draw";
+      app.render();
+    }), header: [tabs] };
+  }
   const header = [
-    h("div", { class: "tabs modes" }, MODE_TABS.filter((m) => m !== "Atlas").map((m) => h("button", { "aria-pressed": String(screen === m), onClick: () => ((screen = m), app.render()) }, m))),
+    tabs,
     h("button", { class: "outline", onClick: () => void newDrawing() }, "New sprite"),
   ];
   if (screen === "Draw" && data && drawingOf(data) && app.project.data(drawingOf(data)!)) return { ...drawView(app, [list]), header };
