@@ -122,3 +122,14 @@ test("each player can have their own gamepad, and a lone player any", () => {
   input.poll();
   assert.deepEqual([input.isDown("0:a"), input.isDown("1:a"), input.wasPressed("0:a")], [true, false, true]);
 });
+
+test("a held zoom wins over the fit, and an area moves the target smoothly inside it", () => {
+  const camera = createCamera({ width: 100, height: 100, bounds: { x: 0, y: 0, width: 1000, height: 1000 } });
+  camera.lookAt({ x: 500, y: 500 });
+  const area = { x: 0, y: 0, w: 200, h: 200 };
+  camera.frame([{ x: 500, y: 500 }], 10, 1 / 60, 1, { zoom: 2, area });
+  assert.ok(camera.x < 500 && camera.x > 175, "it glides, not jumps");
+  for (let i = 0; i < 600; i++) camera.frame([{ x: 500, y: 500 }], 10, 1 / 60, 1, { zoom: 2, area });
+  assert.equal(camera.zoom, 2);
+  assert.ok(Math.abs(camera.x - 175) < 0.01 && Math.abs(camera.y - 175) < 0.01);
+});

@@ -623,3 +623,36 @@ advisories; `npm audit` reports none.
 **Tests.** A unit test for the guest size limit. By running: the version bump on a copy, and
 an outside edit in a browser fetching only the changed file. Not timed: the performance
 changes. Not tried: a slow-request attack against the new limit.
+
+## Camera from scripts
+
+**Goal.** Let a game's scripts decide what the view shows, without giving up the automatic
+camera when they say nothing.
+
+| Script | Effect |
+|---|---|
+| `level.camera.follow(object)` | follows that object instead of the players; `follow(null)` goes back to the players, from a fixed point too |
+| `level.camera.lookAt(x, y)` | looks at a point and stays there |
+| `level.camera.zoom(value)` | fixed zoom from 0.1 to 16; `zoom()` goes back to automatic |
+| `level.camera.area(x, y, width, height)` | keeps the view inside a part of the level, e.g. a room; `area()` frees it |
+| `level.camera.reset()` | all of the above undone |
+
+`shake(amount)` works as before. A new level resets the camera.
+
+```
+script -> world.state.camera -> player.frame() -> camera.frame(points, ..., {zoom, area})
+```
+
+**Decisions.** The request lives in the world's state, so rewind, restart and online rooms
+follow it with no extra messages. The view moves at the camera's usual smoothing; the area
+holds the target and not the camera, so entering a room is a glide. If the followed object
+is destroyed the view returns to the players. Level bounds still apply.
+
+**Files.** `runtime/src/world.ts`, `runtime/src/camera.ts`, `runtime/src/player.ts`,
+`studio/web/complete.ts` (editor hints).
+
+**Risks and pending.** One camera per screen: in an online room every player sees what the
+scripts ask. Smoothing and deadzone are still not adjustable from scripts.
+
+**Tests.** `runtime/test/world.test.ts` (the calls, bad values, level change) and
+`runtime/test/runtime.test.ts` (held zoom and area).

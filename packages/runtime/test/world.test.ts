@@ -384,3 +384,31 @@ test("draw order, opacity and blend are read, and a click takes the one drawn on
   assert.equal(world.state.hud.hit.text, "top");
   assert.equal(world.state.objects[0].alpha, 1);
 });
+
+test("scripts steer the camera, and a new level gives it back", async () => {
+  const crate = await script("objects/crate", `
+function onTick() {
+  if (pressed("fire")) { level.camera.follow(self); level.camera.zoom(99); level.camera.area(0, 0, 160, 90); }
+  if (pressed("left")) level.camera.lookAt(40, 50);
+  if (pressed("up")) { level.camera.zoom(); level.camera.area(); level.camera.follow(null); }
+  if (pressed("down")) { level.camera.zoom(NaN); level.camera.follow(3 as any); level.camera.area(0, 0, -1, 5); }
+  if (pressed("jump")) level.go("next");
+}`);
+  const errors: string[] = [];
+  const objects = [{ id: "c", type: "crate", x: 40, y: 40 }];
+  const world = createWorld({ levels: { main: level(objects), next: level(objects) }, types, scripts: { "objects/crate": crate }, players: 1, onError: (m) => errors.push(m) });
+  const press = (name?: string) => {
+    world.step(name ? { 0: { buttons: { [name]: true } } } : {});
+    world.step({});
+    return world.state.camera;
+  };
+  assert.deepEqual(press(), {});
+  assert.deepEqual(press("fire"), { follow: "c", zoom: 16, area: { x: 0, y: 0, w: 160, h: 90 } });
+  assert.deepEqual(press("left"), { at: { x: 40, y: 50 }, zoom: 16, area: { x: 0, y: 0, w: 160, h: 90 } });
+  assert.deepEqual(press("up"), {});
+  assert.deepEqual(errors, []);
+  press("left");
+  assert.deepEqual(press("down"), { at: { x: 40, y: 50 } });
+  assert.equal(errors.length, 3);
+  assert.deepEqual(press("jump"), {});
+});

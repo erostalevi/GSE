@@ -109,11 +109,23 @@ export interface WorldObject {
   frameEvent?: { since: number; clip: string; step: number };
 }
 
+/** What scripts asked of the view. Empty leaves it following the players. */
+export interface CameraState {
+  /** The object to follow instead of the players. */
+  follow?: string;
+  /** A fixed point to look at. */
+  at?: { x: number; y: number };
+  zoom?: number;
+  /** The view stays inside this part of the level. */
+  area?: Box;
+}
+
 export interface WorldState {
   /** The level being played. */
   level: string;
   /** What scripts did to this level's tiles: hidden layers, and tiles by layer and cell. */
   tiles: { hidden: string[]; changed: Record<string, Record<number, number>> };
+  camera: CameraState;
   /** Where the game resumes next launch, as a script last set it. */
   checkpoint: { level: string; spawn?: string } | null;
   /** Changes whenever the level or its tiles do. */
@@ -294,7 +306,7 @@ export function createWorld(options: WorldOptions) {
   const kind = (tile: number): TileKind => (tile === 1 ? "solid" : tile === 2 ? "oneway" : "empty");
 
   let state: WorldState = {
-    level: first, checkpoint: options.checkpoint ?? null, tiles: freshTiles(level), tileStamp: "", tick: 0, seed: (options.seed ?? 1) % 2147483647 || 1, nextId: 1, freeze: 0, paused: false, volume: { music: 1, effects: 1, ...options.volume }, music: songFor(level.music, null), ended: false, hud: {}, started: false,
+    level: first, checkpoint: options.checkpoint ?? null, tiles: freshTiles(level), camera: {}, tileStamp: "", tick: 0, seed: (options.seed ?? 1) % 2147483647 || 1, nextId: 1, freeze: 0, paused: false, volume: { music: 1, effects: 1, ...options.volume }, music: songFor(level.music, null), ended: false, hud: {}, started: false,
     objects: [], shared: structuredClone(options.saved ?? {}), timers: [], previous: {},
   };
   stale = true;
@@ -484,6 +496,36 @@ export function createWorld(options: WorldOptions) {
           state.music = { ...state.music!, section: name, jumps: state.music!.jumps + 1, ...timing(settings) };
         },
         stop: (settings?: MusicOptions) => void (state.music = { song: null, section: null, intensity: null, jumps: 0, ...timing(settings) }),
+      },
+      /** The view: `level.camera.follow(self)`. It moves there smoothly, and a new level resets it. */
+      camera: {
+        /** Follows one object; nothing goes back to the players. */
+        follow: (target?: Handle | null) => {
+          const id = target ? ids.get(target) : undefined;
+          if (target && !id) return void complain(`${script}: camera.follow() takes an object`);
+          delete state.camera.at;
+          if (id) state.camera.follow = id;
+          else delete state.camera.follow;
+        },
+        /** Looks at a point and stays there. */
+        lookAt: (x: number, y: number) => {
+          if (!Number.isFinite(x) || !Number.isFinite(y)) return void complain(`${script}: camera.lookAt() takes x and y`);
+          delete state.camera.follow;
+          state.camera.at = { x, y };
+        },
+        /** A fixed zoom, 1 being one game pixel per view pixel; nothing goes back to automatic. */
+        zoom: (value?: number | null) => {
+          if (value === undefined || value === null) delete state.camera.zoom;
+          else if (Number.isFinite(value)) state.camera.zoom = Math.max(0.1, Math.min(16, value));
+          else complain(`${script}: camera.zoom() takes a number`);
+        },
+        /** Keeps the view inside part of the level, such as one room; nothing frees it. */
+        area: (x?: number | null, y?: number, w?: number, h?: number) => {
+          if (x === undefined || x === null) return void delete state.camera.area;
+          if (![x, y, w, h].every(Number.isFinite) || !(w! > 0 && h! > 0)) return void complain(`${script}: camera.area() takes x, y, width and height`);
+          state.camera.area = { x, y: y!, w: w!, h: h! };
+        },
+        reset: () => void (state.camera = {}),
       },
       /** Reads a volume, or sets it: `level.volume("music", 0.5)`. */
       volume: (group: "music" | "effects", value?: number) => {
@@ -739,6 +781,7 @@ export function createWorld(options: WorldOptions) {
     level = levels[to.level];
     state.level = to.level;
     state.tiles = freshTiles(level);
+    state.camera = {};
     state.music = songFor(level.music, state.music);
     stale = true;
     state.objects = players;

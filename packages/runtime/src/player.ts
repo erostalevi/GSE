@@ -492,10 +492,14 @@ export async function runGame(files: GameFiles) {
 
   files.remote?.onOutput((output) => show([output]));
 
-  /** Keeps every player's object in view. */
+  /** Keeps every player's object in view, unless a script asked for something else. */
   function frame(dt: number) {
-    const shown = world.state.objects.filter((o) => o.player !== null && o.visible);
-    if (shown.length) camera.frame(shown.map((o) => ({ x: o.x + o.w / 2, y: o.y })), files.camera?.padding ?? 90, dt, files.camera?.maxZoom ?? 1);
+    const asked = world.state.camera;
+    const followed = asked.follow ? world.state.objects.find((o) => o.id === asked.follow) : undefined;
+    // An object that is gone leaves the view with the players.
+    const shown = followed ? [followed] : world.state.objects.filter((o) => o.player !== null && o.visible);
+    const points = asked.at ? [asked.at] : shown.map((o) => ({ x: o.x + o.w / 2, y: o.y }));
+    if (points.length) camera.frame(points, files.camera?.padding ?? 90, dt, files.camera?.maxZoom ?? 1, asked);
     else camera.update(dt);
   }
 
