@@ -15,7 +15,7 @@ First working version of the design in [SPEC.md](../SPEC.md): CLI, native window
 | `packages/net/` | protocol, game server, master, client, server selection |
 | `templates/` | single player and multiplayer starters |
 | `samples/` | jokenpo, truco and platformer games; CI tests and builds them |
-| `install.sh`, `install.ps1`, `install.mjs` | installation |
+| `install.sh`, `install.mjs` | installation (macOS) |
 | `deploy/master/`, `.github/workflows/`, `spike/` | deployment, CI, release, webview checks |
 
 ## Flow
@@ -152,3 +152,31 @@ published (run the `release` workflow from main with a version).
 
 **Tests.** By hand: a clean install into an empty `GSE_HOME` on macOS arm64 with `cargo` off the
 PATH. Not tried on Windows.
+
+## macOS only, one-line install (December 2026)
+
+**Objective.** One command leaves `gse` working in the same terminal. Windows is dropped for now.
+
+**Files.** `install.sh`, `install.mjs`, `install.ps1` (removed), `.github/workflows/{ci,release}.yml`,
+`packages/cli/src/{main.ts,adapters/install.ts}`, `README.md`.
+
+```
+install.sh: git (or Command Line Tools) -> Node >= 22.18 (or a private one in ~/.gse/node)
+         -> clone ~/.gse/repo -> install.mjs: build, fetch Mac hosts, write ~/.gse/bin/gse,
+            link it into a folder already on PATH, add GSE Studio
+```
+
+**Decisions.** A child process cannot change its parent's PATH, so `gse` is symlinked into
+`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` or `~/bin`; a file that is not ours is
+never replaced. `sudo` is used only to link `/usr/local/bin/gse` when nothing else is
+searched. A profile is edited only if all of that fails. The downloaded Node is checked
+against `SHASUMS256.txt` from the same server over TLS: it catches corruption, not a
+compromised nodejs.org. The window hosts are still checked against the hashes in the tag.
+
+**Risks and pending.** It takes effect once `main` is pushed. The 0.1.0 GitHub release still
+holds its Windows binary. Windows code remains in the engine, unused and untested.
+
+**Tests.** In an empty home with no Node, from a local clone and a local Node mirror: install,
+`gse` found and run, second install, `gse new` and `gse bundle`. Not tried: the download
+from nodejs.org and of the release hosts, the `sudo` prompt, the Command Line Tools prompt,
+an Intel Mac.
