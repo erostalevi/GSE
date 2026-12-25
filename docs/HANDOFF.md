@@ -62,3 +62,7 @@ PNG instead of text.
 
 Add here: last commit, what is done, what differs from the specs, and what was not verified
 by a person (sound, painting at high resolution, Windows).
+
+- **2026-12-25, engine:** done, last code commit `30e5f8f`. Details, differences and what is
+  not verified are at the end of [ENGINE_HANDOFF.md](ENGINE_HANDOFF.md).
+- **Sprites, music:** not started.

@@ -71,3 +71,71 @@ unless someone plays it there.
 In this file, add: the last commit, the final names and signatures of the new script members,
 anything designed differently from the spec, and what was not verified. The game session
 starts from that.
+
+---
+
+## Report (2026-12-25)
+
+All nine items in scope are done (W1, W11, W2, W3, W5, W6, W8, W4, W7), with `samples/rooms`.
+Last code commit: `30e5f8f`. None of them are pushed or released. W9 and W10 were left out.
+
+### Script members added
+
+```ts
+level.name
+level.go(name: string, spawn?: string)
+level.checkpoint(spawn?: string)
+level.save.slot            // "main" unless changed
+level.save.use(slot: string)
+level.save.erase(slot: string)
+level.showLayer(name: string, shown = true)
+level.setTile(layer: string, column: number, row: number, tile: number)   // 0 empties
+level.tileAt(layer: string, column: number, row: number): number
+level.paused
+level.pause(on = true)
+level.volume(group: "music" | "effects", value?: number): number
+
+hud(key, text, { x, y, size, color, align, box: [x, y, w, h], sheet, clip, width, order, player })
+hud(key, { box })          // a box or picture alone; hud(key) removes
+pointer.screenX, pointer.screenY
+self.alpha, self.order
+```
+
+File formats: spawn `name`; layer `hidden`, `alpha`, kind `front`; background `speedY`, `y`;
+object type `whilePaused`, `alpha`, `order`, `blend: "add"`. `runGame` takes `debug` and
+`camera: { maxZoom, padding }`.
+
+### Different from the spec
+
+- A save whose level or spawn no longer exists keeps its values and starts at the beginning,
+  instead of starting fresh.
+- The old `gse:state` record is read directly, not through `migrate`.
+- Objects no player controls read the first player's buttons, so a menu object works. Before,
+  they read nothing.
+- A paused player sends no `onUse`, so the key that closes a dialogue does not reopen it.
+- `level.volume` also reads the value. It is not applied online.
+- Dialogue and menu ship in `samples/rooms`, not in a Studio template.
+- The default zoom is 1; the brawler keeps 1.4.
+
+### Ready checklist: how each was checked
+
+No person has checked any of these.
+
+| Box | Unit tests | Seen in a browser by the building session |
+|---|---|---|
+| Two rooms, both ways, named spawns | yes | one way only (house to garden) |
+| Bell switches the tide, collision included | yes | yes |
+| Water in front, translucent; glowing object | parsing and order | yes |
+| Checkpoint: reopen and resume | yes | yes (page reload, not the app) |
+| Dialogue pauses the world, wrapped | yes | yes |
+| Menu: volume and saved difficulty | yes | yes (the volume was not listened to) |
+| Sharp pixels at 384x216 | camera test | looked right |
+| Shipped build ignores debug keys | key list only | not pressed in the built app |
+| `npm test` (128), `cargo test` (15), sample builds | pass | |
+| macOS bundle opens and plays | | process started and stayed up; window not seen or played |
+
+### Not verified
+
+Windows; real gamepads; the sound of anything; frame rate with large translucent layers; the
+new Studio fields (spawn names, layer opacity and hidden, type options) in a Studio window;
+online play with levels, pause or screen items.
