@@ -58,6 +58,11 @@ gse studio my-game    # open a project
 The installer also adds "GSE Studio" to your applications (macOS) or Start menu (Windows).
 Edit together on the same network with "Invite". See [docs/STUDIO.md](docs/STUDIO.md).
 
+- **Sprites:** draw pixel art or paint up to 4096 pixels, with layers and frames; pack
+  drawings and PNGs into atlases; export PNG and JSON.
+- **Music:** a composer with loops, chords, sections and intensity levels, a built-in synth
+  and your own samples, MIDI import and export, WAV export. See [docs/MUSIC.md](docs/MUSIC.md).
+
 ## Samples
 
 [samples/](samples/) has a level maker (sprites, sound, saves, camera and mic) three small multiplayer games (rock paper scissors, truco and a platform shooter), and a brawler made in Studio with in-game level building and online play.
@@ -102,6 +107,7 @@ Every project has a `manifest.gse.json`:
 | Module | For |
 |---|---|
 | `createAudio` | sound effects and looping music, volume groups, pitch and pan |
+| `parseSong`, `createMusic` | songs that switch on the beat: `level.music.play("theme")` in scripts |
 | `parseAseprite`, `gridFrames`, `createAnimator` | sprite sheets, named clips (loop, once, pingpong), frame events |
 | `createCamera` | follow, level bounds, zoom, shake, framing several players |
 | `createEffects` | particles, floating numbers, flashes |
