@@ -5,6 +5,7 @@
  */
 import { actionsOf, DEFAULT_INPUT, parseInput, parseLevel, parseObjectType, parseSheet } from "./formats.ts";
 import { byName, type GameFiles } from "./player.ts";
+import { parseSong } from "./song.ts";
 import { createWorld, type Buttons, type Output, type PlayerInput, type WorldState } from "./world.ts";
 
 export interface OnlineState {
@@ -41,8 +42,9 @@ export function worldRules(id: string, files: Pick<GameFiles, "json" | "scripts"
   const actions = actionsOf(byName(files.json, "input", "input", parseInput).main ?? DEFAULT_INPUT);
   const sheets = byName(files.json, "sheets", "sheet", parseSheet);
   const scripts = Object.fromEntries(Object.entries(files.scripts).map(([path, module]) => [path.replace(/^.*?code\//, "").replace(/\.gse$/, ""), module]));
+  const songs = byName(files.json, "fx", "music", parseSong);
   const players = files.players ?? 2;
-  const make = () => createWorld({ levels, start: files.start, types, sheets, scripts, players, seed: 1 + Math.floor(Math.random() * 1e6), saved: {}, onError: console.error });
+  const make = () => createWorld({ levels, start: files.start, types, sheets, scripts, players, seed: 1 + Math.floor(Math.random() * 1e6), saved: {}, songs, onError: console.error });
   // One simulation is reused for every room: each tick loads that room's state.
   const world = make();
   // `@local` values are not part of the state, so each room has its own.

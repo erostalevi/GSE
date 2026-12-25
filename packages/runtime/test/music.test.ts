@@ -111,3 +111,28 @@ test("following the same state twice does nothing new", () => {
   f.run(music, 4);
   assert.equal(music.song, null);
 });
+
+test("a song changed while held starts where the pause ends, not after it again", () => {
+  const f = fake();
+  const music = createMusic(f.audio, { x: song(69), y: song(81) }, { timer: false });
+  music.play("x");
+  f.run(music, 0.6);
+  music.hold(true);
+  f.run(music, 60);
+  music.play("y", { at: "now" });
+  f.run(music, 61);
+  music.hold(false);
+  const before = f.starts.length;
+  f.run(music, 62);
+  assert.ok(f.starts.length > before, "the new song is heard at once");
+});
+
+test("notes beyond what can sound at one instant are never made", () => {
+  const f = fake();
+  const many = song(69);
+  many.loops.l.notes = Array.from({ length: 500 }, (_, i) => ({ id: `n${i}`, at: 0, len: T, pitch: 60, vel: 1 }));
+  const music = createMusic(f.audio, { x: many }, { timer: false });
+  music.play("x");
+  f.run(music, 0.1);
+  assert.equal(f.starts.length, 32);
+});

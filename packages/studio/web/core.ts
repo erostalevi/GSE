@@ -251,6 +251,26 @@ export function createProject(onChange: () => void) {
       change(value);
       return write(path, stringify(value) + "\n");
     },
+    /**
+     * A change made from other files, such as a rebuilt atlas. It is not a step of undo, and
+     * the versions undo remembers get it too, so the steps before it still work.
+     */
+    derive<T>(path: string, change: (value: T) => void) {
+      const apply = (source: string) => {
+        const value = JSON.parse(source) as T;
+        change(value);
+        return stringify(value) + "\n";
+      };
+      const now = text.get(path);
+      if (now === undefined) return writing.then(() => true);
+      for (const step of [...done, ...undone]) {
+        if (step.path !== path) continue;
+        if (step.before !== null) step.before = apply(step.before);
+        if (step.after !== null) step.after = apply(step.after);
+      }
+      const next = apply(now);
+      return next === now ? writing.then(() => true) : put(path, next);
+    },
     create: (path: string, value: unknown) => write(path, typeof value === "string" ? value : stringify(value) + "\n"),
     write,
     /** Stores a picture or sound. Only the file list changes, so pending edits are left alone. */

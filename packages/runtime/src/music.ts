@@ -79,6 +79,8 @@ export function createMusic(audio: MusicTarget, songs: Record<string, Song>, opt
   let pulse: PeriodicWave | null = null;
   let noise: AudioBuffer | null = null;
 
+  /** The music's own time: it stands still while held. */
+  const clock = () => heldAt ?? context.currentTime;
   const current = () => playing.find((p) => p.until === Infinity);
   const timeOf = (p: Playing, tick: number) => p.start + tick * secondsPerTick(p.song);
   const tickOf = (p: Playing, time: number) => (time - p.start) / secondsPerTick(p.song);
@@ -139,7 +141,7 @@ export function createMusic(audio: MusicTarget, songs: Record<string, Song>, opt
     const old = current();
     if (name !== null && (!Object.hasOwn(songs, name) || old?.name === name)) return;
     const fade = settings.fade ?? (settings.at === "now" ? 0.05 : 0.5);
-    const when = old ? Math.max(context.currentTime, timeOf(old, boundary(old, settings.at ?? "bar"))) : context.currentTime + 0.03;
+    const when = old ? Math.max(clock(), timeOf(old, boundary(old, settings.at ?? "bar"))) : clock() + 0.03;
     if (old) {
       old.until = when + fade;
       ramp(old.out.gain, 1, 0, when, fade);
@@ -151,7 +153,7 @@ export function createMusic(audio: MusicTarget, songs: Record<string, Song>, opt
   function intensity(name: string | null, settings: MusicOptions = {}) {
     const p = current();
     if (!p) return;
-    const when = Math.max(context.currentTime, timeOf(p, boundary(p, settings.at ?? "bar")));
+    const when = Math.max(clock(), timeOf(p, boundary(p, settings.at ?? "bar")));
     for (const [id, track] of p.tracks) ramp(track.gain.gain, level(p.song, p.intensity, id), level(p.song, name, id), when, settings.fade ?? 0.5);
     p.intensity = name;
   }
@@ -235,6 +237,16 @@ export function createMusic(audio: MusicTarget, songs: Record<string, Song>, opt
     return source;
   }
 
+  /** Starts notes in order. More at one instant than can sound are never made at all. */
+  function start(p: Playing, notes: Played[]) {
+    let at = -1, together = 0;
+    for (const note of notes) {
+      together = note.at === at ? together + 1 : 1;
+      at = note.at;
+      if (together <= MAX_VOICES) voice(p, note);
+    }
+  }
+
   /** Schedules what is coming up. Runs on a timer; tests call it themselves. */
   function pump() {
     if (heldAt !== null) return;
@@ -246,11 +258,11 @@ export function createMusic(audio: MusicTarget, songs: Record<string, Song>, opt
       if (timeOf(p, p.scheduled) < now - 0.5) p.scheduled = tickOf(p, now);
       if (to <= p.scheduled) continue;
       if (p.next && p.next.tick < to) {
-        for (const note of notesBetween(p.song, p.anchor, p.scheduled, p.next.tick)) voice(p, note);
+        start(p, notesBetween(p.song, p.anchor, p.scheduled, p.next.tick));
         p.scheduled = Math.max(p.scheduled, p.next.tick);
         [p.anchor, p.next] = [p.next, null];
       }
-      for (const note of notesBetween(p.song, p.anchor, p.scheduled, to)) voice(p, note);
+      start(p, notesBetween(p.song, p.anchor, p.scheduled, to));
       p.scheduled = to;
     }
     for (const p of playing) if (p.until <= now) p.out.disconnect();
@@ -293,7 +305,7 @@ export function createMusic(audio: MusicTarget, songs: Record<string, Song>, opt
     position(): { entry: number; section: string; tick: number } | null {
       const p = current();
       if (!p) return null;
-      const tick = Math.max(0, tickOf(p, heldAt ?? context.currentTime));
+      const tick = Math.max(0, tickOf(p, clock()));
       // A jump that was scheduled but not reached yet does not show.
       for (const span of spans(p.song, p.anchor, tick + 1)) {
         if (span.start + span.ticks > tick) return { entry: span.entry, section: span.section, tick: tick - span.start };

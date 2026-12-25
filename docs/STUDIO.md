@@ -575,3 +575,25 @@ Not tried: a guest session end to end.
 Opening a project deletes cel files under `art/<name>/` that the drawing no longer uses
 (`project.prune`), when no undo can still want them; Git history keeps them. A drawing that
 is missing or unreadable loses nothing. Tested in `studio.test.ts` and by hand.
+
+## Review fixes before shipping (sprites and music)
+
+**Objective.** Close what an independent review of the sprite and music work found.
+
+| Problem | Fix | File |
+|---|---|---|
+| A stroke could be saved over another frame, layer or sprite | a stroke belongs to what was loaded; no painting until it is; no switching mid-drag | `web/paint.ts`, `web/draw.ts` |
+| Coming back to a frame before its save ended lost strokes | loading waits for pending saves | `web/paint.ts` |
+| Atlas rebuilds filled undo and cleared redo | `project.derive`: not an undo step, applied to remembered versions too; stale atlases rebuild | `web/core.ts`, `web/atlas.ts` |
+| Unused cels were deleted for good | moved to `.gse/trash`; writing a drawing that names one brings it back | `src/project.ts` |
+| A guest push with a large cel was refused | the size limit depends on the path | `src/history.ts` |
+| `fx/` files were listed twice | folders are walked once | `src/project.ts` |
+| Switching songs while paused went silent | the music clock stands still while paused | `runtime/src/music.ts` |
+| Songs did not play online | the server loads them | `runtime/src/online.ts` |
+| A small song could ask for millions of notes | 20,000 per section, 100,000 per song, 32 at one instant | `runtime/src/song.ts`, `music.ts` |
+| An id such as `constructor` broke playback | refused | `runtime/src/song.ts` |
+| `.m4a` samples were accepted and never loaded | refused | `runtime/src/song.ts`, `web/compose.ts` |
+
+**Tests.** New unit tests for the trash, the note limits, the ids and the pause. In a browser:
+two strokes around a quick frame switch, then one undo. Not exercised: the guest push of a
+large cel and songs in a real online room.

@@ -98,12 +98,14 @@ async function build(name: string) {
   const present = new Set(sheet.frames.map((f) => f.name));
   const clips = Object.fromEntries(loaded.flatMap((l, i) => (l.sources.some((s) => present.has(s.name)) ? [] : [[clean(inputName(options.inputs[i]).split("/").pop()!), l.sources.map((s) => s.name)]])));
   const digests = await Promise.all(loaded.map((l) => hex(l.bytes)));
-  await edit((s) => {
+  // Of the options the pages were built with, so a change made meanwhile still shows as stale.
+  const hash = await hex(new TextEncoder().encode(buildKey(options, digests)));
+  await app.project.derive<Sheet>(sheetPath(name), (s) => {
+    // A version from before this was an atlas has nothing to rebuild.
+    if (!s.atlas) return;
     Object.assign(s, rebuilt({ ...s, clips: s.clips ?? {} }, packed, images, clips));
-    s.atlas!.hash = "";
+    s.atlas!.hash = hash;
   });
-  const hash = await hex(new TextEncoder().encode(buildKey(atlasSheet().atlas!, digests)));
-  await edit((s) => (s.atlas!.hash = hash));
   for (const path of old) await api("DELETE", `file?path=${encodeURIComponent(path)}`);
   zoom = 0;
 }

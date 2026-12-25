@@ -6,6 +6,7 @@ import type { Sheet } from "@gse/runtime/formats";
 import type { RasterArt } from "@gse/runtime/pixels";
 import type { App, View } from "./app.ts";
 import * as ops from "./art.ts";
+import { sheetPath } from "./app.ts";
 import { buildAtlas } from "./atlas.ts";
 import { ask, field, h, item, menu, plus, section, toast } from "./core.ts";
 import { cel, flatten } from "./raster.ts";
@@ -30,10 +31,13 @@ let dragging: { from: [number, number]; dx: number; dy: number; moving: boolean 
 
 const canvas = h("canvas", { class: "fill", "aria-label": "Painting" });
 /** The layer being painted, what is below and above it, and the stroke in progress. */
-let held: { key: string; path: string | undefined; work: HTMLCanvasElement; below: HTMLCanvasElement; above: HTMLCanvasElement; rest: string } | null = null;
+let held: { key: string; sheet: string; drawing: string; frame: string; layer: string; path: string | undefined; work: HTMLCanvasElement; below: HTMLCanvasElement; above: HTMLCanvasElement; rest: string } | null = null;
 let stroke: { start: [number, number]; last: [number, number]; pixels: HTMLCanvasElement; erase: boolean } | null = null;
-let saving = 0;
-let rebuild: ReturnType<typeof setTimeout> | undefined;
+/** Saves on their way, by what they paint. */
+const pending = new Map<string, number>();
+let holding = 0;
+const rebuilds = new Map<string, ReturnType<typeof setTimeout>>();
+const tried = new Map<string, string>();
 
 export const rasterOf = (target: App, data: Sheet | undefined): string | undefined => {
   const input = data?.atlas?.inputs.length === 1 ? data.atlas.inputs[0] : undefined;
@@ -50,16 +54,25 @@ const artFrame = (source: RasterArt, index: number) => {
 const frameId = () => artFrame(art(), frameIndex(app));
 const blank = (source: RasterArt) => h("canvas", { width: source.width, height: source.height });
 
+const chosenKey = () => (rasterOf(app, sheet(app)) ? `${artPath()}:${frameId()}:${layer}` : "");
+/** Whether the screen shows what is chosen; painting waits until it does. */
+const ready = () => !!held && held.key === chosenKey();
+
 /** Loads the layers of the current frame, unless what is on screen already matches the files. */
 async function hold() {
+  // Coming back to something still being written: the files are behind, so wait for them.
+  if (held?.key !== chosenKey() && pending.has(chosenKey())) await saves;
+  const turn = ++holding;
+  if (!rasterOf(app, sheet(app))) return;
   const source = art();
   const frame = frameId();
   if (!frame) return;
-  const key = `${artPath()}:${frame}:${layer}`;
+  const key = chosenKey();
+  const [name, drawing, painted] = [chosen.sheet, artPath(), layer];
   const path = source.frames[frame].cels[layer]?.image;
   const rest = JSON.stringify([source.layerOrder, source.layers, source.frames[frame]]);
   // While a save is on its way the files are behind the screen, not ahead of it.
-  if (held?.key === key && (saving || (held.path === path && held.rest === rest))) return;
+  if (held?.key === key && (pending.has(key) || (held.path === path && held.rest === rest))) return;
   const work = blank(source);
   if (path) work.getContext("2d")!.drawImage(await cel(path), 0, 0);
   const part = async (ids: string[]) => {
@@ -71,8 +84,11 @@ async function hold() {
     return target;
   };
   const at = source.layerOrder.indexOf(layer);
-  area = null;
-  held = { key, path, work, below: await part(source.layerOrder.slice(0, at)), above: await part(source.layerOrder.slice(at + 1)), rest };
+  const [below, above] = [await part(source.layerOrder.slice(0, at)), await part(source.layerOrder.slice(at + 1))];
+  // Something else was chosen, or loaded, while the pictures were decoding.
+  if (turn !== holding || key !== chosenKey()) return;
+  if (held?.key !== key) area = null;
+  held = { key, sheet: name, drawing, frame, layer: painted, path, work, below, above, rest };
   paintScreen();
 }
 
@@ -120,6 +136,7 @@ function paintScreen() {
   if (!rect.width) return;
   canvas.width = rect.width;
   canvas.height = rect.height;
+  if (!ready()) return;
   if (fitted !== chosen.sheet) {
     fitted = chosen.sheet;
     view.zoom = Math.min((rect.width - 180) / source.width, (rect.height - STRIP - 40) / source.height);
@@ -230,39 +247,50 @@ function floodFill(target: HTMLCanvasElement, [px, py]: [number, number]) {
 }
 
 let saves: Promise<unknown> = Promise.resolve();
-/** Strokes are written one after another, in the order they were painted. */
+/** Strokes are written one after another, to what they were painted on. */
 function save() {
-  const [frame, painted, target] = [frameId(), layer, held];
-  if (!frame || !target) return;
-  const path = artPath();
-  saving++;
-  saves = saves.then(() => write(path, frame, painted, target.work)).then((file) => (target.path = file, target.rest = JSON.stringify([app.project.data<RasterArt>(path)!.layerOrder, app.project.data<RasterArt>(path)!.layers, app.project.data<RasterArt>(path)!.frames[frame]])))
-    .catch((error: Error) => toast(error.message, true)).finally(() => saving--);
+  const target = held;
+  if (!target) return;
+  pending.set(target.key, (pending.get(target.key) ?? 0) + 1);
+  saves = saves.then(() => write(target)).then((file) => {
+    const drawn = app.project.data<RasterArt>(target.drawing)!;
+    target.path = file;
+    target.rest = JSON.stringify([drawn.layerOrder, drawn.layers, drawn.frames[target.frame]]);
+  }).catch((error: Error) => toast(error.message, true)).finally(() => {
+    const left = pending.get(target.key)! - 1;
+    if (left) pending.set(target.key, left);
+    else pending.delete(target.key);
+  });
 }
 
 /** Writes the layer as a new cel file and points the drawing at it. */
-async function write(path: string, frame: string, painted: string, work: HTMLCanvasElement): Promise<string> {
-  const name = path.slice("art/".length, -".art.json".length);
+async function write({ drawing, frame, layer: painted, work, sheet: name }: NonNullable<typeof held>): Promise<string> {
+  const folder = drawing.slice("art/".length, -".art.json".length);
   const blob = await new Promise<Blob | null>((resolve) => work.toBlob(resolve, "image/png"));
   if (!blob) throw new Error("that picture cannot be saved");
   const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()))].slice(0, 4).map((n) => n.toString(16).padStart(2, "0")).join("");
-  const file = `art/${name}/${frame}-${painted}-${digest}.png`;
+  const file = `art/${folder}/${frame}-${painted}-${digest}.png`;
   if (!app.project.overview.files.includes(file)) await app.project.upload(file, blob);
-  await app.project.edit<RasterArt>(path, (a) => (a.frames[frame].cels[painted] = { image: file }));
-  scheduleBuild();
+  await app.project.edit<RasterArt>(drawing, (a) => {
+    // The frame may have been removed while its picture was being written.
+    if (a.frames[frame]) a.frames[frame].cels[painted] = { image: file };
+  });
+  scheduleBuild(name);
   return file;
 }
 
-/** Rebuilds the pages games load, a moment after painting stops. */
-function scheduleBuild() {
-  const name = chosen.sheet;
-  clearTimeout(rebuild);
-  rebuild = setTimeout(() => void buildAtlas(app, name).catch((error: Error) => toast(error.message, true)), 1500);
+/** Rebuilds the pages games load, a moment after a sheet's drawing stops changing. */
+function scheduleBuild(name: string) {
+  clearTimeout(rebuilds.get(name));
+  rebuilds.set(name, setTimeout(() => {
+    rebuilds.delete(name);
+    void buildAtlas(app, name).catch((error: Error) => toast(error.message, true));
+  }, 1500));
 }
 
 let panning: [number, number] | null = null;
 canvas.addEventListener("pointerdown", (event) => {
-  if (!held) return;
+  if (!held || !ready()) return;
   canvas.setPointerCapture(event.pointerId);
   if (event.button === 1) return void (panning = [event.clientX - view.panX, event.clientY - view.panY]);
   if (event.button !== 0) return;
@@ -323,6 +351,7 @@ function release() {
     return keepLayer(picture);
   }
   if (!stroke || !held) return;
+  if (!ready()) return void (stroke = null);
   const merged = current();
   stroke = null;
   const context = held.work.getContext("2d")!;
@@ -343,10 +372,11 @@ new ResizeObserver(() => paintScreen()).observe(canvas);
 
 export function paintKey(target: App, event: KeyboardEvent) {
   app = target;
-  if (event.metaKey || event.ctrlKey) return;
+  // Switching in the middle of a drag would put the pixels somewhere else.
+  if (event.metaKey || event.ctrlKey || stroke || dragging) return;
   const next = TOOLS[event.code as keyof typeof TOOLS];
   const count = clip(app)?.frames.length ?? 1;
-  if (area && held && (event.code === "Delete" || event.code === "Backspace") && !app.project.overview.guest?.readOnly) return (event.preventDefault(), keepLayer(moved(area, null)));
+  if (area && ready() && (event.code === "Delete" || event.code === "Backspace") && !app.project.overview.guest?.readOnly) return (event.preventDefault(), keepLayer(moved(area, null)));
   if (event.code === "Escape") return ((area = null), paintScreen());
   if (next) (tool = next), next !== "select" && (area = null);
   else if (event.code === "BracketLeft" || event.code === "BracketRight") chosen.position = (chosen.position + (event.code === "BracketLeft" ? count - 1 : 1)) % count;
@@ -360,7 +390,7 @@ async function newFrame(copy: boolean) {
   if (source.frameOrder.length >= 256) return toast("A drawing holds 256 frames", true);
   const from = copy ? frameId() : undefined;
   const number = source.frameOrder.length + 1;
-  const name = chosen.sheet;
+  const [name, playingName] = [chosen.sheet, chosen.clip];
   const position = chosen.position + 1;
   await editArt((a) => {
     const id = ops.newId(a.frames);
@@ -368,10 +398,12 @@ async function newFrame(copy: boolean) {
     a.frameOrder.push(id);
   });
   await buildAtlas(app, name);
-  await editSheet(app, (s) => {
+  await app.project.edit<Sheet>(sheetPath(name), (s) => {
     const index = s.frames.findIndex((f) => f.name?.endsWith(`/${number}`));
-    const playing = s.clips[chosen.clip];
-    if (playing && index >= 0) spliceFrames(playing, position, 0, undefined, index), (chosen.position = position);
+    const playing = s.clips?.[playingName];
+    if (!playing || index < 0) return;
+    spliceFrames(playing, position, 0, undefined, index);
+    if (chosen.sheet === name && chosen.clip === playingName) chosen.position = position;
   });
 }
 
@@ -403,15 +435,16 @@ function strip(source: RasterArt) {
 
 function layerItem(source: RasterArt, id: string) {
   const entry = source.layers[id];
+  const name = chosen.sheet;
   const toggle = () => void editArt((a) => {
     if (a.layers[id].hidden) delete a.layers[id].hidden;
     else a.layers[id].hidden = true;
-  }).then(scheduleBuild);
+  }).then(() => scheduleBuild(name));
   const node = item([h("span", { onClick: (e: Event) => (e.stopPropagation(), toggle()) }, entry.hidden ? "○ " : "◉ "), entry.name], id === layer, () => ((layer = id), app.render()), entry.hidden ? "hidden" : undefined);
   const move = (by: number) => void editArt((a) => {
     const from = a.layerOrder.indexOf(id);
     if (from + by >= 0 && from + by < a.layerOrder.length) a.layerOrder.splice(from + by, 0, ...a.layerOrder.splice(from, 1));
-  }).then(scheduleBuild);
+  }).then(() => scheduleBuild(name));
   node.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     menu(e.clientX, e.clientY, entry.name, [
@@ -427,7 +460,7 @@ function layerItem(source: RasterArt, id: string) {
         delete a.layers[id];
         a.layerOrder = a.layerOrder.filter((l) => l !== id);
         for (const frame of Object.values(a.frames)) delete frame.cels[id];
-      }).then(scheduleBuild) },
+      }).then(() => scheduleBuild(name)) },
     ]);
   });
   return node;
@@ -446,6 +479,12 @@ export function paintView(target: App, left: Node[]): View {
   const slider = (label: string, value: number, change: (v: number) => void) =>
     h("label", { class: "field" }, h("span", {}, label), h("input", { type: "range", min: 0, max: 100, value, onChange: (e: Event) => change(Number((e.target as HTMLInputElement).value)) }));
   requestAnimationFrame(() => void hold().then(paintScreen).catch((error: Error) => toast(error.message, true)));
+  const version = app.project.text(artPath())!;
+  const stale = app.project.overview.problems.some((p) => p.file === sheetPath(chosen.sheet) && p.message.includes("out of date"));
+  if (stale && !app.project.overview.guest?.readOnly && !pending.size && !rebuilds.has(chosen.sheet) && tried.get(chosen.sheet) !== version) {
+    tried.set(chosen.sheet, version);
+    scheduleBuild(chosen.sheet);
+  }
   return {
     left: [...left, clipsSection(app, () => app.render()),
       section("Layers", plus("New layer", async () => {

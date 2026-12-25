@@ -65,15 +65,16 @@ by a person (sound, painting at high resolution, Windows).
 
 - **2026-12-25, engine:** done, last code commit `30e5f8f`. Details, differences and what is
   not verified are at the end of [ENGINE_HANDOFF.md](ENGINE_HANDOFF.md).
-- **Sprites:** S1 to S6 built: Draw (pixel and high resolution), Atlas, PNG conversion and
-  export. See [STUDIO.md](STUDIO.md). Differences from the spec: each high resolution stroke
-  saves at once (no wait for a pause); no selection tool in high resolution; old cel files
-  are never deleted; export writes PNG and JSON only. Not verified by a person: painting at
-  1024 px and above, history size, softness, a game drawing a painted sprite, a guest
-  session, dropping files, Windows.
-- **Music:** built: song format, playback, `level.music` and script calls, intensities and
-  section jumps (M1, M2, M6), MIDI read and write (part of M4), example songs (part of M8).
-  Waiting on approval of the composer screen mock-up: M3, M5 and M7's screens, MIDI
-  import and export buttons, WAV export. See [MUSIC.md](MUSIC.md). Not verified by a
-  person: any sound, drift, hidden windows, the system webviews, a `.mid` from another
-  program.
+- **Sprites:** built (S1 to S6): Draw (pixel and high resolution, with select and move),
+  Atlas, PNG conversion and export. See [STUDIO.md](STUDIO.md). Differences from the spec:
+  each high resolution stroke saves at once; unused cels are set aside when a project opens;
+  export writes PNG and JSON only. Checked in a browser: a game drawing a painted sprite, a
+  guest joining, two strokes around a frame switch and undo. Not verified by a person:
+  painting at 1024 px and above, dropping files, extrude, several atlas pages.
+- **Music:** built (M1 to M8), with the composer and MIDI and WAV export. See
+  [MUSIC.md](MUSIC.md). Differences: no instrument preset files; no copy between loops. Not
+  verified by a person: any sound, drift, hidden windows, the system webviews, a `.mid` from
+  another program.
+- **Review:** an independent pass found 12 problems; all fixed, listed in STUDIO.md.
+- **Install and release:** macOS only, see [IMPLEMENTATION.md](IMPLEMENTATION.md).
+- **Not pushed.** The planning documents name a private game; check them before pushing.

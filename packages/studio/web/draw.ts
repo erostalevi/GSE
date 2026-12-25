@@ -6,6 +6,7 @@ import * as ops from "./art.ts";
 import { ask, field, h, item, menu, plus, section, toast } from "./core.ts";
 import { fill, paint, paintRect, type Cell } from "./model.ts";
 import { chosen, clip, clipsSection, editSheet, frameIndex, sheet, spliceFrames } from "./selection.ts";
+import { sheetPath } from "./app.ts";
 
 const TOOLS = { KeyB: "pencil", KeyE: "eraser", KeyL: "line", KeyR: "rect", KeyG: "fill", KeyI: "pick", KeyV: "select" } as const;
 type Tool = (typeof TOOLS)[keyof typeof TOOLS];
@@ -241,7 +242,8 @@ new ResizeObserver(() => paintScreen()).observe(canvas);
 export function drawKey(target: App, event: KeyboardEvent) {
   app = target;
   const source = art();
-  if (!source || event.metaKey || event.ctrlKey) return;
+  // Switching in the middle of a drag would put the stroke in another frame.
+  if (!source || stroke || event.metaKey || event.ctrlKey) return;
   const next = TOOLS[event.code as keyof typeof TOOLS];
   const count = clip(app)?.frames.length ?? 1;
   if (next) tool = next;
@@ -267,12 +269,17 @@ async function newFrame(copy: boolean) {
   const from = copy ? frameId() : undefined;
   const n = source.frameOrder.length;
   const at = chosen.position + 1;
-  await editArt((a) => void ops.addFrame(a, from));
-  await editSheet(app, (s) => {
-    const index = s.frames.push(ops.sheetFrame(art()!, n)) - 1;
-    const current = s.clips[chosen.clip];
+  const [name, playing] = [chosen.sheet, chosen.clip];
+  let added: ReturnType<typeof ops.sheetFrame> | undefined;
+  await editArt((a) => {
+    ops.addFrame(a, from);
+    added = ops.sheetFrame(a, n);
+  });
+  await app.project.edit<Sheet>(sheetPath(name), (s) => {
+    const index = s.frames.push(added!) - 1;
+    const current = (s.clips ??= {})[playing];
     if (current) spliceFrames(current, at, 0, undefined, index);
-    chosen.position = current ? at : index;
+    if (chosen.sheet === name && chosen.clip === playing) chosen.position = current ? at : index;
   });
 }
 

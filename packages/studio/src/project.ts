@@ -161,6 +161,7 @@ export async function openProject(root: string, around: Around = (_, change) => 
     const full = await locate(path);
     const data = check(path, content);
     await around(path, () => store(full, data));
+    if (path.endsWith(".art.json")) await revive(path);
   }
 
   async function store(full: string, data: Buffer | string): Promise<void> {
@@ -194,7 +195,7 @@ export async function openProject(root: string, around: Around = (_, change) => 
   }
 
   async function files(): Promise<string[]> {
-    const all = (await Promise.all([...DATA.map((d) => d.folder), "code", "assets"].map((f) => walk(f)))).flat();
+    const all = (await Promise.all([...new Set([...DATA.map((d) => d.folder), "code", "assets"])].map((f) => walk(f)))).flat();
     return all.filter((path) => {
       try {
         return !!kindOf(path);
@@ -339,9 +340,13 @@ export async function openProject(root: string, around: Around = (_, change) => 
     return path;
   }
 
+  /** Where unused cels wait, outside the project's files and ignored by Git. */
+  const trash = (path: string) => join(base, ".gse", "trash", ...path.split("/"));
+
   /**
-   * Deletes painted cels no frame uses any more. Every stroke writes a new file, so this
-   * runs when a project is opened, when no undo can still want one. History keeps them.
+   * Sets aside painted cels no frame uses any more. Every stroke writes a new file, so this
+   * runs when a project is opened, when no undo can still want one. Nothing is destroyed:
+   * writing a drawing that names one of them, as restoring an old version does, brings it back.
    */
   async function prune(): Promise<number> {
     let removed = 0;
@@ -354,10 +359,29 @@ export async function openProject(root: string, around: Around = (_, change) => 
       } catch {
         continue; // Without a readable drawing nothing can be called unused.
       }
-      await remove(path);
+      const full = await locate(path);
+      await mkdir(dirname(trash(path)), { recursive: true });
+      await rename(full, trash(path));
       removed++;
     }
     return removed;
+  }
+
+  /** Puts back the cels a drawing names that were set aside. */
+  async function revive(path: string) {
+    let art: ReturnType<typeof parseDrawing>;
+    try {
+      art = parseDrawing(JSON.parse((await read(path)).toString("utf8")), path);
+    } catch {
+      return;
+    }
+    if (art.kind !== "raster") return;
+    for (const { image } of Object.values(art.frames).flatMap((f) => Object.values(f.cels))) {
+      const full = await locate(image).catch(() => null);
+      if (!full || (await stat(full).catch(() => null))) continue;
+      await mkdir(dirname(full), { recursive: true });
+      await rename(trash(image), full).catch(() => {});
+    }
   }
 
   return { root: base, check, prune, read, write, remove, files, overview, addObjectCode, tune, exportFile };

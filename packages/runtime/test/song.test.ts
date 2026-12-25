@@ -67,3 +67,20 @@ test("a song with no progression is silent, and bad songs are refused", () => {
   }
   assert.throws(() => parseSong(JSON.parse('{"format":1,"bpm":120,"tracks":{"__proto__":{}}}')), /bad name/);
 });
+
+test("a small file cannot ask for millions of notes", () => {
+  const dense = raw() as any;
+  dense.loops.riff.notes = Array.from({ length: 2000 }, (_, i) => ({ id: `n${i}`, at: 0, len: 1, pitch: 60, vel: 1 }));
+  dense.sections.a.bars = 64;
+  assert.throws(() => parseSong(dense), /a section plays at most/);
+  dense.sections.a.bars = 8;
+  dense.progression = Array(8).fill("a");
+  assert.throws(() => parseSong(dense), /a song plays at most/);
+});
+
+test("ids that plain objects already use are refused", () => {
+  const odd = raw() as any;
+  odd.tracks = { constructor: { instrument: "i" } };
+  odd.loops.riff.track = odd.loops.pad.track = "constructor";
+  assert.throws(() => parseSong(odd), /cannot be an id/);
+});

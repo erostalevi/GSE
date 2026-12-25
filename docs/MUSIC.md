@@ -99,7 +99,7 @@ notes by id, so another person's new notes survive it. WAV is rendered offline, 
 44.1 kHz 16 bit, at most 10 minutes; games do not apply the player's volume to it.
 
 **Security.** The export route takes a song name and a plain `.mid` or `.wav` name, builds
-the path itself, refuses guests and limits `.wav` to 110 MB.
+the path itself, refuses guests and limits `.wav` to 110 MB. A song plays at most 20,000 notes per section and 100,000 in all.
 
 **Not done from the spec.** Instrument preset files; a song's `key` only dims notes outside
 the scale and shapes chords; no copy and paste between loops; a new track also makes its

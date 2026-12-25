@@ -6,6 +6,8 @@
 import { checks, FormatError, safePath } from "./formats.ts";
 
 export const TICKS_PER_BEAT = 96;
+const MAX_SECTION_NOTES = 20_000;
+const MAX_SONG_NOTES = 100_000;
 
 export const WAVES = ["square", "pulse", "triangle", "saw", "sine", "noise"] as const;
 export type Wave = (typeof WAVES)[number];
@@ -116,7 +118,7 @@ export function parseSong(value: unknown, where = "song"): Song {
     if (item.cutoff !== undefined) out.cutoff = num(item.cutoff, `${at}.cutoff`, 50, 20000);
     if (item.sample !== undefined) {
       out.sample = safePath(item.sample, `${at}.sample`);
-      if (!/^assets\/.+\.(wav|ogg|mp3|m4a)$/i.test(out.sample)) fail("a sample is a sound under assets/");
+      if (!/^assets\/.+\.(wav|ogg|mp3)$/i.test(out.sample)) fail("a sample is a sound under assets/");
       out.root = int(item.root ?? 60, `${at}.root`, 0, 127);
     } else {
       if (!WAVES.includes(item.wave as Wave)) fail(`wave is one of ${WAVES.join(", ")}`);
@@ -173,6 +175,17 @@ export function parseSong(value: unknown, where = "song"): Song {
       gains: Object.fromEntries(Object.entries(gains).map(([track, gain]) => [ref(track, tracks, "track"), num(gain, `${where}.intensity.gains`, 0, 1)])),
     };
   });
+  // Loops repeat to fill their sections, so a small file could ask for millions of notes.
+  const filled = (section: string) => Object.keys(sections[section].loops).reduce((sum, id) => {
+    const loop = loops[id];
+    return sum + loop.notes.length * Math.ceil(sections[section].bars / loop.bars);
+  }, 0);
+  if (Object.keys(sections).some((id) => filled(id) > MAX_SECTION_NOTES)) fail(`a section plays at most ${MAX_SECTION_NOTES} notes`);
+  if (progression.reduce((sum, id) => sum + filled(id), 0) > MAX_SONG_NOTES) fail(`a song plays at most ${MAX_SONG_NOTES} notes`);
+  // Ids are used as keys of plain objects, where these mean something already.
+  for (const id of [...Object.keys(instruments), ...Object.keys(tracks), ...Object.keys(loops), ...Object.keys(sections)]) {
+    if (id in Object.prototype) fail(`"${id}" cannot be an id`);
+  }
   return {
     format: 1, bpm, beats, key: tonic, scale, instruments, tracks, trackOrder: order, loops, sections, progression,
     loopFrom: int(data.loopFrom ?? 0, `${where}.loopFrom`, 0, Math.max(0, progression.length - 1)), intensity,

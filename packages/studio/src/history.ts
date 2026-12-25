@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { delimiter, isAbsolute, join } from "node:path";
-import { kindOf, MAX_BYTES, StudioError } from "./project.ts";
+import { kindOf, limitOf, StudioError } from "./project.ts";
 
 export interface Author {
   /** Also the guest's branch: `guest/<user>`. */
@@ -182,7 +182,7 @@ export async function openHistory(root: string, gitDir: string, files: () => Pro
       lower.set(path.toLowerCase(), path);
       const content = async (m: string, id: string) => {
         if (m === "000000") return null;
-        if (Number(await text(["cat-file", "-s", id])) > MAX_BYTES) {
+        if (Number(await text(["cat-file", "-s", id])) > limitOf(path)) {
           note("is too large");
           return null;
         }

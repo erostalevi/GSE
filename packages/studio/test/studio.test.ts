@@ -162,4 +162,7 @@ test("opening a project deletes cels nothing uses, and nothing else", async () =
   assert.equal(await project.prune(), 1);
   const left = (await project.files()).filter((f) => f.endsWith(".png") && f.startsWith("art/"));
   assert.deepEqual(left, ["art/broken/kept.png", "art/nobody/kept.png", "art/p/used.png"]);
+  // Writing a drawing that names a cel that was set aside, as a restore does, brings it back.
+  await project.write("art/p.art.json", (await project.read("art/p.art.json")).toString("utf8").replace("used.png", "old.png"));
+  assert.ok((await project.files()).includes("art/p/old.png"));
 });

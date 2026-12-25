@@ -285,7 +285,7 @@ function newInstrument(at: HTMLElement) {
     const id = tune.newId("i", current()!.instruments);
     if (edit((s) => void (s.instruments[id] = make))) state.instrument = id;
   };
-  const sounds = app.project.overview.files.filter((f) => /^assets\/.+\.(wav|ogg|mp3|m4a)$/i.test(f));
+  const sounds = app.project.overview.files.filter((f) => /^assets\/.+\.(wav|ogg|mp3)$/i.test(f));
   menu(box.left, box.bottom, "New instrument", [
     ...WAVES.map((wave) => ({ label: wave, run: () => add(wave === "noise" ? { name: "noise", wave, env: [0, 0.08, 0, 0.02] } : tune.synth(wave, wave)) })),
     ...sounds.slice(0, 12).map((sample) => {
