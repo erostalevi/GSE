@@ -21,10 +21,11 @@ export const BUILT_IN = [
 export type Buttons = Record<string, boolean | undefined>;
 export interface PlayerInput {
   buttons: Buttons;
-  pointer?: { x: number; y: number; down: boolean };
+  /** `x`, `y` in the level; `screenX`, `screenY` in the view. */
+  pointer?: { x: number; y: number; down: boolean; screenX?: number; screenY?: number };
 }
 
-/** A line of text on screen, set by a script. */
+/** Text, a box or a picture on screen, set by a script. */
 export interface HudText {
   text: string;
   x?: number;
@@ -32,6 +33,17 @@ export interface HudText {
   size?: number;
   color?: string;
   align?: "left" | "center" | "right";
+  /** A filled rectangle: [x, y, width, height] in the view. */
+  box?: BoxTuple;
+  /** A frame of this sheet's clip, its top left corner at x, y. */
+  sheet?: string;
+  clip?: string;
+  /** Wrap the text to this many view pixels. */
+  width?: number;
+  /** Higher draws later; otherwise in the order first set. */
+  order?: number;
+  /** Only on this player's screen, when each has their own (online). */
+  player?: number;
 }
 
 /** What `packages/compile` produces for a `.gse` file. */
@@ -106,6 +118,7 @@ export interface WorldState {
   seed: number;
   nextId: number;
   freeze: number;
+  paused: boolean;
   /** Set by `level.end()`: the players may start again. */
   ended: boolean;
   hud: Record<string, HudText>;
@@ -255,7 +268,7 @@ export function createWorld(options: WorldOptions) {
   const kind = (tile: number): TileKind => (tile === 1 ? "solid" : tile === 2 ? "oneway" : "empty");
 
   let state: WorldState = {
-    level: first, checkpoint: options.checkpoint ?? null, tiles: freshTiles(level), tileStamp: "", tick: 0, seed: (options.seed ?? 1) % 2147483647 || 1, nextId: 1, freeze: 0, ended: false, hud: {}, started: false,
+    level: first, checkpoint: options.checkpoint ?? null, tiles: freshTiles(level), tileStamp: "", tick: 0, seed: (options.seed ?? 1) % 2147483647 || 1, nextId: 1, freeze: 0, paused: false, ended: false, hud: {}, started: false,
     objects: [], shared: structuredClone(options.saved ?? {}), timers: [], previous: {},
   };
   stale = true;
@@ -426,6 +439,9 @@ export function createWorld(options: WorldOptions) {
         const changed = Object.hasOwn(state.tiles.changed, name) ? state.tiles.changed[name] : undefined;
         return changed?.[at] ?? base[at];
       },
+      get paused() { return state.paused; },
+      /** Stops everything but objects whose type has `whilePaused`. */
+      pause: (on = true) => void (state.paused = !!on),
       /** Marks the game as over, so players may start again. */
       end: () => void (state.ended = true),
       spawn: (type: string, x: number, y: number) => {
@@ -469,26 +485,36 @@ export function createWorld(options: WorldOptions) {
     approach: (value: number, target: number, step: number) => (value < target ? Math.min(value + step, target) : Math.max(value - step, target)),
     /** Where this object's player points (the first player's, for other objects). */
     pointer: {
-      get x() { return (own() ?? inputs[0])?.pointer?.x ?? 0; },
-      get y() { return (own() ?? inputs[0])?.pointer?.y ?? 0; },
-      get down() { return !!(own() ?? inputs[0])?.pointer?.down; },
+      get x() { return own()?.pointer?.x ?? 0; },
+      get y() { return own()?.pointer?.y ?? 0; },
+      get down() { return !!own()?.pointer?.down; },
+      get screenX() { return own()?.pointer?.screenX ?? 0; },
+      get screenY() { return own()?.pointer?.screenY ?? 0; },
     },
-    /** Shows text on screen under a key; an empty value removes it. */
+    /**
+     * Shows text on screen under a key; an empty value removes it. Give options alone for
+     * a box or a picture: `hud("panel", { box: [8, 8, 100, 40] })`.
+     */
     hud: (key: string, value?: unknown, options: Omit<HudText, "text"> = {}) => {
       const name = String(key).slice(0, 60);
       if (name === "__proto__") return;
-      if (value === undefined || value === null || value === "") return void delete state.hud[name];
+      const alone = typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Omit<HudText, "text">) : null;
+      const given = alone ?? options;
+      const text = alone || value === undefined || value === null ? "" : String(value).slice(0, 500);
+      const box = Array.isArray(given.box) && given.box.length === 4 && given.box.every(Number.isFinite) ? (given.box.slice() as BoxTuple) : undefined;
+      if (!text && !box && !given.sheet) return void delete state.hud[name];
       if (!Object.hasOwn(state.hud, name) && Object.keys(state.hud).length >= 100) return complain(`${script}: too much text on screen`);
-      const { x, y, size, color, align } = options;
-      state.hud[name] = { text: String(value).slice(0, 200), x, y, size, color, align };
+      const { x, y, size, color, align, sheet, clip, width, order, player } = given;
+      const more = Object.entries({ box, sheet, clip, width, order, player }).filter(([, v]) => v !== undefined);
+      state.hud[name] = { text, x, y, size, color, align, ...Object.fromEntries(more) };
     },
     /** Holds the whole game still for a moment. */
     freeze: (seconds: number) => void (state.freeze = Math.max(state.freeze, Math.min(TICKS * 5, Math.round(seconds * TICKS)))),
   });
 
-  /** The input of the player who controls the object whose script is running. */
-  const own = () => (running?.object.player == null ? undefined : inputs[running.object.player]);
-  const before = () => (running?.object.player == null ? undefined : state.previous[running.object.player]);
+  /** The input of the running object's player; of the first player for any other object. */
+  const own = () => inputs[running?.object.player ?? 0];
+  const before = () => state.previous[running?.object.player ?? 0];
 
   function instanceOf(script: string): ScriptInstance | null {
     let found = instances.get(script);
@@ -666,6 +692,7 @@ export function createWorld(options: WorldOptions) {
     state.timers = [];
     state.hud = {};
     state.freeze = 0;
+    state.paused = false;
     for (const at of Object.keys(state.shared)) if (at.startsWith("scene:")) delete state.shared[at];
     for (const at of [...locals.keys()]) if (!players.some((p) => at.startsWith(`${p.id}:`))) locals.delete(at);
     for (const object of players) {
@@ -719,7 +746,7 @@ export function createWorld(options: WorldOptions) {
   function touches() {
     const active = state.objects.filter((o) => o.body !== "none");
     for (const object of active) {
-      if (!listens(object, "onTouch", "onLeft")) continue;
+      if (!takes(object) || !listens(object, "onTouch", "onLeft")) continue;
       const now = active.filter((other) => other !== object && overlaps(object, other)).map((o) => o.id);
       const before = object.touching;
       object.touching = now;
@@ -735,7 +762,7 @@ export function createWorld(options: WorldOptions) {
   function tagged() {
     const boxed = state.objects.map((object) => ({ object, boxes: boxesOf(object).tagged })).filter((o) => o.boxes.length);
     for (const { object, boxes } of boxed) {
-      if (!listens(object, "onOverlap")) continue;
+      if (!takes(object) || !listens(object, "onOverlap")) continue;
       const now = new Map<string, [WorldObject, string, string]>();
       for (const other of boxed) {
         if (other.object === object) continue;
@@ -759,14 +786,14 @@ export function createWorld(options: WorldOptions) {
       if (input.pointer?.down && !earlier?.pointer?.down) {
         const { x, y } = input.pointer;
         // The one drawn last is on top.
-        const top = [...state.objects].reverse().find((o) => o.visible && o.type !== LEVEL && overlaps(o, { x, y, w: 1, h: 1 }));
+        const top = [...state.objects].reverse().find((o) => o.visible && o.type !== LEVEL && takes(o) && overlaps(o, { x, y, w: 1, h: 1 }));
         if (top) dispatch(top, "onClick", [Number(player)]);
       }
     }
     for (const user of state.objects) {
       if (user.player === null || !inputs[user.player]?.buttons.use || state.previous[user.player]?.buttons.use) continue;
       for (const object of state.objects) {
-        if (object !== user && object.body !== "none" && overlaps(object, user)) dispatch(object, "onUse", [handle(user)]);
+        if (object !== user && takes(object) && object.body !== "none" && overlaps(object, user)) dispatch(object, "onUse", [handle(user)]);
       }
     }
   }
@@ -775,7 +802,7 @@ export function createWorld(options: WorldOptions) {
   function animationEnds() {
     for (const object of state.objects) {
       const clip = sheets[types[object.type].sheet ?? ""]?.clips[object.clip];
-      if (clip?.mode !== "once" || object.animationEnded === object.clipSince) continue;
+      if (!takes(object) || clip?.mode !== "once" || object.animationEnded === object.clipSince) continue;
       if (state.tick - object.clipSince < Math.ceil((clip.frames.length / clip.fps) * TICKS)) continue;
       object.animationEnded = object.clipSince;
       later(object, "onAnimationEnd", object.clip);
@@ -786,7 +813,7 @@ export function createWorld(options: WorldOptions) {
   function frameEvents() {
     for (const object of state.objects) {
       const clip = sheets[types[object.type].sheet ?? ""]?.clips[object.clip];
-      if (!clip?.events) continue;
+      if (!clip?.events || !takes(object)) continue;
       const step = clipStep(clip, state.tick - object.clipSince);
       const done = object.frameEvent?.since === object.clipSince && object.frameEvent.clip === object.clip ? object.frameEvent.step : -1;
       // Each frame once, even when the game froze for a while.
@@ -807,6 +834,24 @@ export function createWorld(options: WorldOptions) {
       }
     }
     if (!BUILT_IN.includes(event)) runLinks(object, event);
+  }
+
+  /** Whether an object is taking part in this step. */
+  let takes: (object: WorldObject) => boolean = () => true;
+
+  /** Moves a paused object's clocks along, so they carry on where they were. */
+  function hold() {
+    for (const object of state.objects) {
+      if (takes(object)) continue;
+      if (object.animationEnded === object.clipSince) object.animationEnded++;
+      if (object.frameEvent?.since === object.clipSince) object.frameEvent.since++;
+      object.clipSince++;
+      for (const at of Object.keys(object.cooldowns)) object.cooldowns[at]++;
+    }
+    for (const timer of state.timers) {
+      const object = find(timer.object);
+      if (object && !takes(object)) timer.at++;
+    }
   }
 
   function drain() {
@@ -831,8 +876,13 @@ export function createWorld(options: WorldOptions) {
       drain();
     }
 
+    // Decided once, so a pause or its end takes hold on the next step for everyone alike.
+    const paused = state.paused;
+    takes = (object: WorldObject) => !paused || !!types[object.type].whilePaused;
+    if (paused) hold();
+
     for (const object of [...state.objects]) {
-      if (object.player === null) continue;
+      if (object.player === null || !takes(object)) continue;
       for (const script of object.scripts) {
         for (const info of scripts[script]?.meta.functions ?? []) {
           for (const name of info.on) {
@@ -849,6 +899,7 @@ export function createWorld(options: WorldOptions) {
       if (object) call(object, timer.script, timer.fn);
     }
     for (const object of [...state.objects]) {
+      if (!takes(object)) continue;
       for (const script of object.scripts) {
         for (const info of scripts[script]?.meta.functions ?? []) {
           if (info.every && state.tick % Math.max(1, Math.round(info.every * TICKS)) === 0) call(object, script, info.name);
@@ -857,7 +908,7 @@ export function createWorld(options: WorldOptions) {
       dispatch(object, "onTick");
     }
     sync();
-    for (const object of [...state.objects]) physics(object);
+    for (const object of [...state.objects]) if (takes(object)) physics(object);
     touches();
     tagged();
     uses();

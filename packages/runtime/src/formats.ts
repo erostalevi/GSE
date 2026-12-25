@@ -101,6 +101,8 @@ export interface ObjectType {
   /** How much the level's gravity pulls it; 1 when not given. */
   gravity?: number;
   placeable?: boolean;
+  /** Keeps running after `level.pause(true)`: menus and dialogue. */
+  whilePaused?: boolean;
 }
 
 /** The actions a game has and the keys, mouse or gamepad buttons of each player. */
@@ -303,6 +305,7 @@ export function parseObjectType(v: unknown, where = "object"): ObjectType {
   if (d.player) type.player = true;
   if (d.gravity !== undefined) type.gravity = num(d.gravity, `${where}.gravity`, -10, 10);
   if (d.placeable) type.placeable = true;
+  if (d.whilePaused === true) type.whilePaused = true;
   return type;
 }
 

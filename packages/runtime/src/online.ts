@@ -73,7 +73,8 @@ export function worldRules(id: string, files: Pick<GameFiles, "json" | "scripts"
       const input = raw as OnlineInput | null;
       if (!Number.isInteger(input?.buttons) || input!.buttons < 0 || input!.buttons >= 1 << actions.length) return null;
       const at = input!.pointer;
-      const pointer = at && Number.isFinite(at.x) && Number.isFinite(at.y) ? { x: at.x, y: at.y, down: at.down === true } : undefined;
+      const screen = at && Number.isFinite(at.screenX) && Number.isFinite(at.screenY) ? { screenX: at.screenX, screenY: at.screenY } : {};
+      const pointer = at && Number.isFinite(at.x) && Number.isFinite(at.y) ? { x: at.x, y: at.y, down: at.down === true, ...screen } : undefined;
       return { buttons: input!.buttons, restart: input!.restart === true, ...(pointer && { pointer }) };
     },
     applyInput(state: OnlineState, playerId: string, input: OnlineInput) {
@@ -110,6 +111,8 @@ export function worldRules(id: string, files: Pick<GameFiles, "json" | "scripts"
 export interface Remote {
   world(): WorldState | null;
   send(input: OnlineInput): void;
+  /** Which player this device is, for on-screen items meant for one of them. */
+  seat?(): number | undefined;
   /** A line shown over the game, e.g. the room code or a lost connection. */
   status?(): string;
   /** Sounds and effects the server announced. */

@@ -19,6 +19,7 @@ async function online(wanted: string) {
     world: () => room.state?.world ?? null,
     send: (input: Parameters<typeof room.send>[0]) => room.send(input),
     onOutput: (listener: (output: Output) => void) => void listeners.add(listener),
+    seat: () => room.state?.seats[room.playerId],
     status: () =>
       lost ? "Connection lost · reload to try again"
         : room.players.length < rules.maxPlayers ? `Room ${room.code} · waiting for an opponent`

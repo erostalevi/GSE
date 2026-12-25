@@ -373,3 +373,21 @@ never overwritten. At most 10 slots. Saves are plain files a player can edit, no
 
 **Risk.** Closing a window may not report "hidden" in every webview, so up to 2 s of values
 can be lost; a checkpoint is written at once. **Tests.** `progress.test.ts`, `world.test.ts`.
+
+## Screen items and pause
+
+**Goal.** Menus and dialogue are ordinary scripts.
+
+- `hud(key, text, options)` also takes `box`, `sheet` and `clip`, `width` (wraps), `order`,
+  `player`. With options alone, `hud(key, { box })`, it draws a box. `hud(key)` removes it.
+  Positions are view pixels; `color` colors the box, and text on a box item is white.
+- `level.pause(on)` / `level.paused`: physics, timers, animation and `onTick` stop for every
+  object whose type lacks `whilePaused` (Studio: "runs while paused"). Input still arrives.
+  It takes hold on the next step, and is world state, so it replays.
+- `pointer.screenX`, `pointer.screenY`.
+
+`button`, `pressed`, `released` and `axis` in an object no player controls read the first
+player's input, so a menu object works on its own (before, they read nothing).
+
+**Limits.** 100 items, 500 characters each.
+**Tests.** `world.test.ts`, `text.test.ts`.

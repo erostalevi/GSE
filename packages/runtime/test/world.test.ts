@@ -329,3 +329,36 @@ function onTick() {
   const resumed = createWorld({ ...options, checkpoint: world.state.checkpoint });
   assert.deepEqual([resumed.state.objects[0].x, resumed.state.objects[0].y], [200, 40]);
 });
+
+test("a paused world keeps only its whilePaused objects going, and clocks wait", async () => {
+  const hero = await script("objects/hero", `
+let ticks = 0;
+function onLoad() { after(1, done); }
+function done() { hud("done", "yes"); }
+function onTick() { ticks++; self.vx = 60; }`);
+  const menu = await script("objects/menu", `
+let ticks = 0;
+function onTick() {
+  ticks++;
+  if (pressed("a")) level.pause(!level.paused);
+  hud("panel", { box: [1, 2, 3, 4], order: 2 });
+  hud("ticks", ticks);
+}`);
+  const kinds = { ...types, hero: { ...types.hero, code: "objects/hero" }, menu: parseObjectType({ format: 1, w: 1, h: 1, code: "objects/menu", player: false, whilePaused: true }) };
+  const world = createWorld({ level: level([{ id: "m", type: "menu", x: 0, y: 0 }]), types: kinds, scripts: { "objects/hero": hero, "objects/menu": menu }, players: 1 });
+  const me = () => world.state.objects.find((o) => o.player === 0)!;
+  for (let i = 0; i < 30; i++) world.step();
+  // The menu belongs to no player, so it reads the first player's buttons.
+  world.step({ 0: { buttons: { a: true } } });
+  assert.equal(world.state.paused, true);
+  const x = me().x;
+  for (let i = 0; i < 120; i++) world.step();
+  assert.equal(me().x, x);
+  assert.equal(world.state.hud.done, undefined);
+  assert.equal(world.state.hud.ticks.text, "151");
+  assert.deepEqual(world.state.hud.panel.box, [1, 2, 3, 4]);
+  world.step({ 0: { buttons: { a: true } } });
+  for (let i = 0; i < 35; i++) world.step();
+  assert.equal(world.state.hud.done.text, "yes", "the timer had half its time left");
+  assert.ok(me().x > x);
+});

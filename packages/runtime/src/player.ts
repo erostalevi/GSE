@@ -17,6 +17,7 @@ import { embedded } from "./embed.ts";
 import { defaultStore } from "./save.ts";
 import { createScreen } from "./screen.ts";
 import { systemBindings, type SystemKey } from "./system.ts";
+import { wrapText } from "./text.ts";
 import { clipFrame, createWorld, LEVEL, TICKS, type Output, type PlayerInput, type ScriptModule, type WorldObject, type WorldState } from "./world.ts";
 
 export interface GameFiles {
@@ -239,10 +240,11 @@ export async function runGame(files: GameFiles) {
   }
 
   // Where the mouse or finger is, for the first player.
-  let pointer = { x: 0, y: 0, down: false, tapped: false };
+  let pointer = { x: 0, y: 0, screenX: 0, screenY: 0, down: false, tapped: false };
   const track = (event: PointerEvent) => {
-    const at = camera.toWorld(screen.toGame(event.clientX, event.clientY));
-    pointer = { ...pointer, x: at.x, y: at.y };
+    const seen = screen.toGame(event.clientX, event.clientY);
+    const at = camera.toWorld(seen);
+    pointer = { ...pointer, x: at.x, y: at.y, screenX: seen.x, screenY: seen.y };
   };
   canvas.addEventListener("pointermove", track);
   canvas.addEventListener("pointerdown", (event) => (track(event), (pointer.down = pointer.tapped = true)));
@@ -251,7 +253,7 @@ export async function runGame(files: GameFiles) {
   function players(): Record<number, PlayerInput> {
     const out = Object.fromEntries(inputMap.players.map((_, n) => [n, {
       buttons: Object.fromEntries(actions.map((a) => [a, input.isDown(`${n}:${a}`) || input.wasPressed(`${n}:${a}`)])),
-      ...(n === 0 && { pointer: { x: pointer.x, y: pointer.y, down: pointer.down || pointer.tapped } }),
+      ...(n === 0 && { pointer: { x: pointer.x, y: pointer.y, screenX: pointer.screenX, screenY: pointer.screenY, down: pointer.down || pointer.tapped } }),
     } as PlayerInput]));
     pointer.tapped = false;
     return out;
@@ -571,6 +573,36 @@ export async function runGame(files: GameFiles) {
     drawFrame(sheet, clipFrame(sheet, object.clip, world.state.tick - object.clipSince), x, y, object.facing < 0, object.tint);
   }
 
+  function drawHud() {
+    const { context } = screen;
+    const me = files.remote?.seat?.();
+    // Sorting is stable, so items of one order stay as first set.
+    const items = Object.values(world.state.hud).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    let line = 0;
+    for (const item of items) {
+      if (item.player !== undefined && me !== undefined && item.player !== me) continue;
+      if (item.box) {
+        context.fillStyle = item.color ?? "#000c";
+        context.fillRect(...item.box);
+      }
+      if (item.sheet) {
+        const sheet = sheets[item.sheet];
+        const frame = sheet?.frames[clipFrame(sheet, item.clip ?? "idle", world.state.tick)];
+        const image = frame && images.get(sheet.images[frame.i]);
+        if (frame && image) context.drawImage(image, frame.x, frame.y, frame.w, frame.h, item.x ?? 0, item.y ?? 0, frame.w, frame.h);
+        else fail(`there is no sheet called ${item.sheet} to show`);
+      }
+      if (!item.text) continue;
+      const size = item.size ?? 14;
+      context.font = `bold ${size}px monospace`;
+      context.textAlign = item.align ?? "center";
+      context.fillStyle = item.box ? "#fff" : (item.color ?? "#fff");
+      const lines = item.width ? wrapText(item.text, item.width, (text) => context.measureText(text).width) : [item.text];
+      const top = item.y ?? (line += size + 2);
+      lines.forEach((text, n) => context.fillText(text, item.x ?? view.width / 2, top + n * (size + 2)));
+    }
+  }
+
   function render() {
     const { context } = screen;
     screen.clear(level.color);
@@ -599,13 +631,7 @@ export async function runGame(files: GameFiles) {
     });
 
     if (building) return drawPalette();
-    let line = 0;
-    for (const item of Object.values(world.state.hud)) {
-      context.font = `bold ${item.size ?? 14}px monospace`;
-      context.textAlign = item.align ?? "center";
-      context.fillStyle = item.color ?? "#fff";
-      context.fillText(item.text, item.x ?? view.width / 2, item.y ?? (line += (item.size ?? 14) + 2));
-    }
+    drawHud();
     context.font = "bold 14px monospace";
     context.textAlign = "center";
     context.fillStyle = "#fff";

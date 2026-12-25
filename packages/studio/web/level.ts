@@ -442,6 +442,9 @@ function inspector(object: PlacedObject): Node[] {
       h("label", { class: "field" }, h("span", {}, "placeable in game"), h("input", {
         type: "checkbox", checked: !!type?.placeable, onChange: () => void app.project.edit<ObjectType>(typePath(object.type), (t) => (t.placeable ? delete t.placeable : (t.placeable = true))),
       })),
+      h("label", { class: "field" }, h("span", {}, "runs while paused"), h("input", {
+        type: "checkbox", checked: !!type?.whilePaused, onChange: () => void app.project.edit<ObjectType>(typePath(object.type), (t) => (t.whilePaused ? delete t.whilePaused : (t.whilePaused = true))),
+      })),
       choose("body", type?.body ?? "sensor", ["none", "sensor", "dynamic"], (v) => void app.project.edit<ObjectType>(typePath(object.type), (t) => (t.body = v as ObjectType["body"]))),
       field("gravity scale", type?.gravity ?? 1, (v) => void app.project.edit<ObjectType>(typePath(object.type), (t) => (t.gravity = v)), { min: -10, max: 10 })),
     section("Script", null,
