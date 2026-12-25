@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "w": 20,
+  "h": 24,
+  "body": "sensor",
+  "props": {},
+  "code": "objects/lamp",
+  "order": -2,
+  "sheet": "things",
+  "clip": "lamp"
+}

@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "w": 16,
+  "h": 32,
+  "body": "sensor",
+  "props": {},
+  "sheet": "things",
+  "clip": "door",
+  "code": "objects/door",
+  "order": -1
+}

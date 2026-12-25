@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "players": [
+    {
+      "left": [
+        "KeyA",
+        "ArrowLeft",
+        "PadLeft"
+      ],
+      "right": [
+        "KeyD",
+        "ArrowRight",
+        "PadRight"
+      ],
+      "up": [
+        "KeyW",
+        "ArrowUp",
+        "PadUp"
+      ],
+      "down": [
+        "KeyS",
+        "ArrowDown",
+        "PadDown"
+      ],
+      "jump": [
+        "Space",
+        "Pad0"
+      ],
+      "use": [
+        "KeyE",
+        "Pad2"
+      ],
+      "menu": [
+        "KeyQ",
+        "Escape",
+        "Pad9"
+      ]
+    }
+  ]
+}

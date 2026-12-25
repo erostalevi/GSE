@@ -807,7 +807,7 @@ export function createWorld(options: WorldOptions) {
       }
     }
     for (const user of state.objects) {
-      if (user.player === null || !inputs[user.player]?.buttons.use || state.previous[user.player]?.buttons.use) continue;
+      if (user.player === null || !takes(user) || !inputs[user.player]?.buttons.use || state.previous[user.player]?.buttons.use) continue;
       for (const object of state.objects) {
         if (object !== user && takes(object) && object.body !== "none" && overlaps(object, user)) dispatch(object, "onUse", [handle(user)]);
       }

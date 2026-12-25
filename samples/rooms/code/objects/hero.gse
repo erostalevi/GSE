@@ -1,0 +1,17 @@
+// Walking and jumping. The menu's "pace" setting is a saved value.
+@tunable("Jump", 150, 600, 330)
+const JUMP = 330;
+
+@saved @shared("Global")
+let brisk = false;
+
+function onTick() {
+  const way = axis("left", "right");
+  self.vx = way * (brisk ? 140 : 90);
+  if (way) self.facing = way;
+  if (pressed("jump") && self.ground) {
+    self.vy = -JUMP;
+    sound("jump");
+  }
+  self.clip = !self.ground ? (self.vy < 0 ? "jump" : "fall") : way ? "run" : "idle";
+}

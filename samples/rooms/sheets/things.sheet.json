@@ -1,0 +1,88 @@
+{
+  "format": 1,
+  "images": [
+    "assets/bell.png",
+    "assets/glow.png",
+    "assets/door.png",
+    "assets/keeper.png",
+    "assets/lamp.png"
+  ],
+  "frames": [
+    {
+      "i": 0,
+      "x": 0,
+      "y": 0,
+      "w": 16,
+      "h": 16
+    },
+    {
+      "i": 1,
+      "x": 0,
+      "y": 0,
+      "w": 48,
+      "h": 48
+    },
+    {
+      "i": 2,
+      "x": 0,
+      "y": 0,
+      "w": 16,
+      "h": 32
+    },
+    {
+      "i": 3,
+      "x": 0,
+      "y": 0,
+      "w": 14,
+      "h": 20
+    },
+    {
+      "i": 4,
+      "x": 0,
+      "y": 0,
+      "w": 14,
+      "h": 24
+    }
+  ],
+  "clips": {
+    "bell": {
+      "frames": [
+        0
+      ],
+      "fps": 1,
+      "mode": "loop"
+    },
+    "glow": {
+      "frames": [
+        1
+      ],
+      "fps": 1,
+      "mode": "loop"
+    },
+    "door": {
+      "frames": [
+        2
+      ],
+      "fps": 1,
+      "mode": "loop"
+    },
+    "keeper": {
+      "frames": [
+        3
+      ],
+      "fps": 1,
+      "mode": "loop"
+    },
+    "lamp": {
+      "frames": [
+        4
+      ],
+      "fps": 1,
+      "mode": "loop"
+    }
+  },
+  "anchor": [
+    0.5,
+    1
+  ]
+}

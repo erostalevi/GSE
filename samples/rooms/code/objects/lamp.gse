@@ -1,0 +1,11 @@
+// A checkpoint.
+function onUse() {
+  level.checkpoint("lamp");
+  sound("rest");
+  hud("saved", "Saved", { x: 192, y: 24, size: 10 });
+  after(1.5, clear);
+}
+
+function clear() {
+  hud("saved", "");
+}

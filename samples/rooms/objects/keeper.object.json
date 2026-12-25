@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "w": 14,
+  "h": 20,
+  "body": "sensor",
+  "props": {},
+  "sheet": "things",
+  "clip": "keeper",
+  "code": "objects/keeper",
+  "whilePaused": true
+}

@@ -1,0 +1,4 @@
+// props: to (a level) and spawn (a spawn name there).
+function onTouch(other) {
+  if (other.player !== null) level.go(self.props.to, self.props.spawn);
+}

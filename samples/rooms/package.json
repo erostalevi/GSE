@@ -1,0 +1,25 @@
+{
+  "name": "rooms",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "serve": "vite",
+    "build": "vite build",
+    "test": "node --test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@gse/runtime": "file:./.gse/packages/runtime",
+    "@gse/compile": "file:./.gse/packages/compile",
+    "@gse/net": "file:./.gse/packages/net"
+  },
+  "devDependencies": {
+    "vite": "^8.4.0",
+    "typescript": "^7.1.0",
+    "@types/node": "^26.0.0"
+  }
+}

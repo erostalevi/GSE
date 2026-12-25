@@ -1,0 +1,19 @@
+// Rings the tide in and out. The value is saved; the layers follow it.
+@saved @shared("Global")
+let high = false;
+
+function apply() {
+  level.showLayer("high-water", high);
+  level.showLayer("raft", high);
+  level.showLayer("stones", !high);
+}
+
+function onLoad() {
+  apply();
+}
+
+function onUse() {
+  high = !high;
+  apply();
+  sound("bell");
+}

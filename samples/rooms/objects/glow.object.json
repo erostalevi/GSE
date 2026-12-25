@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "w": 48,
+  "h": 48,
+  "body": "none",
+  "props": {},
+  "sheet": "things",
+  "clip": "glow",
+  "blend": "add",
+  "alpha": 0.8,
+  "order": -1
+}

@@ -1,0 +1,18 @@
+// A dialogue box: it pauses the world, and "use" or "jump" closes it.
+let open = false;
+
+function onUse() {
+  if (open || level.paused) return;
+  open = true;
+  level.pause(true);
+  hud("say.box", { box: [16, 16, 352, 58], color: "#0d1b2aee" });
+  hud("say.text", self.props.text, { x: 26, y: 36, width: 332, size: 10, align: "left", order: 1 });
+}
+
+function onTick() {
+  if (!open || !(pressed("use") || pressed("jump"))) return;
+  open = false;
+  level.pause(false);
+  hud("say.box", "");
+  hud("say.text", "");
+}

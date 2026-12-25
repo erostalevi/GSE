@@ -1,0 +1,37 @@
+// The pause menu: up and down pick a row, left and right change it.
+@saved @shared("Global")
+let brisk = false;
+let open = false;
+let row = 0;
+
+function draw() {
+  const music = Math.round(level.volume("music") * 100);
+  hud("menu.box", { box: [96, 56, 192, 92], color: "#0d1b2aee" });
+  hud("menu.title", "Paused", { x: 192, y: 76, size: 12, order: 1 });
+  hud("menu.0", (row === 0 ? "> " : "  ") + "Music " + music + "%", { x: 120, y: 104, size: 10, align: "left", order: 1 });
+  hud("menu.1", (row === 1 ? "> " : "  ") + "Pace " + (brisk ? "brisk" : "calm"), { x: 120, y: 122, size: 10, align: "left", order: 1 });
+}
+
+function close() {
+  open = false;
+  level.pause(false);
+  for (const key of ["box", "title", "0", "1"]) hud("menu." + key, "");
+}
+
+function onTick() {
+  self.visible = false;
+  if (!open) {
+    if (!pressed("menu") || level.paused) return;
+    open = true;
+    row = 0;
+    level.pause(true);
+    draw();
+    return;
+  }
+  if (pressed("menu")) return close();
+  if (pressed("up") || pressed("down")) row = 1 - row;
+  const change = Number(pressed("right")) - Number(pressed("left"));
+  if (row === 0 && change) level.volume("music", Math.round(level.volume("music") * 4 + change) / 4);
+  if (row === 1 && (change || pressed("use"))) brisk = !brisk;
+  draw();
+}

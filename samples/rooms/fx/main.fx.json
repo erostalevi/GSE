@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "sounds": {
+    "jump": {
+      "file": "assets/sounds/jump.wav",
+      "volume": 0.4,
+      "vary": 0.08
+    },
+    "bell": {
+      "file": "assets/sounds/bell.wav",
+      "volume": 0.6,
+      "vary": 0
+    },
+    "rest": {
+      "file": "assets/sounds/stomp.wav",
+      "volume": 0.5,
+      "vary": 0
+    }
+  },
+  "effects": {}
+}

@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "w": 16,
+  "h": 16,
+  "body": "sensor",
+  "props": {},
+  "sheet": "things",
+  "clip": "bell",
+  "code": "objects/bell"
+}

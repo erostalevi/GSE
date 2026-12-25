@@ -383,7 +383,8 @@ can be lost; a checkpoint is written at once. **Tests.** `progress.test.ts`, `wo
   Positions are view pixels; `color` colors the box, and text on a box item is white.
 - `level.pause(on)` / `level.paused`: physics, timers, animation and `onTick` stop for every
   object whose type lacks `whilePaused` (Studio: "runs while paused"). Input still arrives.
-  It takes hold on the next step, and is world state, so it replays.
+  It takes hold on the next step, and is world state, so it replays. A paused player sends no
+  `onUse`, so the key that closes a box does not open it again.
 - `pointer.screenX`, `pointer.screenY`.
 
 `button`, `pressed`, `released` and `axis` in an object no player controls read the first
