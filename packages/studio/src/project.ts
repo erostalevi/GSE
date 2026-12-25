@@ -25,6 +25,8 @@ const DATA = [
 ] as const;
 /** Painted cels and atlas pages may be larger than other files. */
 export const MAX_ART_BYTES = 32 * 1024 * 1024;
+/** Ten minutes of 16 bit stereo. */
+export const MAX_WAV_BYTES = 110 * 1024 * 1024;
 const LARGE = /^(art\/[^/]+|assets\/atlases)\/[^/]+\.png$/i;
 export const limitOf = (path: string) => (LARGE.test(path) ? MAX_ART_BYTES : MAX_BYTES);
 
@@ -323,14 +325,16 @@ export async function openProject(root: string, around: Around = (_, change) => 
   }
 
   /**
-   * Puts an exported picture in `exports/<sheet>/`, a folder games and history never
-   * read. The path is built here from two plain names, so a caller cannot choose it.
+   * Puts an exported picture or sound in `exports/<name>/`, a folder games and history
+   * never read. The path is built here from plain names, so a caller cannot choose it.
    */
-  async function exportFile(sheet: string, file: string, data: Buffer): Promise<string> {
-    if (!/^[A-Za-z0-9][A-Za-z0-9_ -]*$/.test(sheet) || !(await stat(join(base, "sheets", `${sheet}.sheet.json`)).catch(() => null))) throw new StudioError("there is no such sheet", 404);
-    if (!/^[A-Za-z0-9][A-Za-z0-9_-]*\.(png|json)$/.test(file)) throw new StudioError("not a name for an export");
-    if (data.length > MAX_ART_BYTES) throw new StudioError(`${file} is too large`, 413);
-    const path = `exports/${sheet}/${file}`;
+  async function exportFile(kind: "sheet" | "song", name: string, file: string, data: Buffer): Promise<string> {
+    const source = kind === "sheet" ? `sheets/${name}.sheet.json` : `fx/${name}.music.json`;
+    if (!/^[A-Za-z0-9][A-Za-z0-9_ -]*$/.test(name) || !(await stat(join(base, source)).catch(() => null))) throw new StudioError(`there is no such ${kind}`, 404);
+    const types = kind === "sheet" ? "png|json" : "mid|wav";
+    if (!new RegExp(`^[A-Za-z0-9][A-Za-z0-9_-]*\\.(${types})$`).test(file)) throw new StudioError("not a name for an export");
+    if (data.length > (file.endsWith(".wav") ? MAX_WAV_BYTES : MAX_ART_BYTES)) throw new StudioError(`${file} is too large`, 413);
+    const path = `exports/${name}/${file}`;
     await store(await within(path), data);
     return path;
   }

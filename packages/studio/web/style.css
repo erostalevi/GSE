@@ -134,3 +134,22 @@ button.swatch[aria-pressed=true] { border-color: var(--sel); }
 input.swatch { width: 26px; height: 26px; padding: 0; cursor: pointer; }
 /* The top bar has to keep Play on screen in a narrow window. */
 @media (max-width: 1500px) { header { gap: 8px; } header .wide { display: none; } header nav { margin-left: 0; } header nav button { padding: 0 10px; } }
+
+/* composer */
+.composer { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px; }
+.progression { display: flex; gap: 6px; padding: 8px 12px; flex: none; overflow-x: auto; background: var(--panel); border-bottom: 1px solid var(--line); }
+.progression .block { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 5px 10px; border: 1px solid var(--line2); border-radius: 8px; background: var(--well); font-weight: 600; }
+.progression .block[aria-pressed=true] { border-color: var(--sel); }
+.progression .block small { font: 11px var(--mono); color: var(--dim); white-space: pre; }
+.progression .icon { align-self: center; flex: none; }
+.composer .toolbar { display: flex; gap: 8px; align-items: center; padding: 0 12px; flex: none; white-space: nowrap; overflow: hidden; }
+.composer .toolbar .float { position: static; }
+.composer .roll { position: relative; flex: 1; min-height: 80px; margin: 0 12px; border: 1px solid var(--line); background: var(--well); touch-action: none; }
+.composer .lane { position: relative; flex: none; height: 76px; margin: 0 12px; border: 1px solid var(--line); background: var(--well); touch-action: none; }
+.composer .transport { display: flex; gap: 8px; align-items: center; flex: none; min-height: 54px; padding: 0 12px; background: var(--panel); border-top: 1px solid var(--line); overflow-x: auto; white-space: nowrap; }
+.composer .transport .tabs button { padding: 0 12px; }
+.composer .transport .outline[aria-pressed=true] { color: var(--sel); }
+.composer input, .composer select { width: auto; }
+aside input[type=range] { width: 100%; }
+.composer .toolbar > button[aria-pressed] { padding: 6px 10px; }
+.composer .toolbar > button[aria-pressed=true] { background: var(--active); color: var(--sel); }

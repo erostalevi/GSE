@@ -70,3 +70,41 @@ the songs' instruments and the MIDI presets are what there is.
 
 **Tests.** `midi.test.ts`; the template test fails if a song is invalid. Not tried: a `.mid`
 from another program, or opening an export in one. Nobody has heard the example songs.
+
+## The composer (phases M3 to M7)
+
+**Objective.** Write a whole song inside Studio. Sounds tab, `Music`.
+
+**Layout.** Songs, loops, sections and instruments on the left; the progression across the
+top; the piano roll with a velocity lane; transport and intensities below; the song, loop,
+track, instrument, section and intensity settings on the right. `import .mid` at the bottom
+left, `Export…` in the top bar.
+
+| Do | How |
+|---|---|
+| Write notes | `B`, click or drag; drag a note to move it, its right end to resize |
+| Erase, select | `E`; `V` and drag a box; `⌘A`, `⌘D` duplicates, arrows move (⇧ an octave), ⌫ deletes |
+| Drums and samples | a step grid; `steps` switches between it and the piano roll |
+| Chords | section `chords`: one per bar, `.` keeps the last, `IV@6` starts on beat 6 |
+| Order | drag the blocks; right click for loop point, move and take out |
+| Listen | space; `⟲ loop only` plays the open loop over the open section's chords |
+| Export | `.mid` or `.wav` for each intensity, into `exports/<song>/` |
+
+**Files.** `studio/web/{compose,roll,tune,wav}.ts`, `assets.ts`, `main.ts`,
+`runtime/src/music.ts` (`replace`, `position`, `audition`), `studio/src/{project,server}.ts`.
+
+**Decisions.** Every change is parsed with `parseSong` before it is saved, so the composer
+cannot write a song games would refuse. A gesture is one undo step and is applied to the
+notes by id, so another person's new notes survive it. WAV is rendered offline, stereo
+44.1 kHz 16 bit, at most 10 minutes; games do not apply the player's volume to it.
+
+**Security.** The export route takes a song name and a plain `.mid` or `.wav` name, builds
+the path itself, refuses guests and limits `.wav` to 110 MB.
+
+**Not done from the spec.** Instrument preset files; a song's `key` only dims notes outside
+the scale and shapes chords; no copy and paste between loops; a new track also makes its
+own instrument, which stays if you switch to another.
+
+**Tests.** `tune.test.ts`. By hand in a browser with the sound off: drawing, moving,
+resizing, velocity, steps, chord tones, chords, samples, progression menu, undo, delete,
+MIDI import, MIDI and WAV export (the WAV was checked as data).

@@ -37,6 +37,7 @@ export const sampleKey = (path: string) => `sample:${path}`;
 interface Track {
   gain: GainNode;
   input: AudioNode;
+  panner: StereoPannerNode | null;
 }
 
 interface Playing {
@@ -60,7 +61,7 @@ interface Voice {
   stop(when: number): void;
 }
 
-export function createMusic(audio: MusicTarget, songs: Record<string, Song>, options: { timer?: boolean } = {}) {
+export function createMusic(audio: MusicTarget, songs: Record<string, Song>, options: { timer?: boolean; ahead?: number } = {}) {
   const context = audio.context;
   // Many loud voices at once are held back rather than clipping.
   const limiter = context.createDynamicsCompressor();
@@ -106,24 +107,26 @@ export function createMusic(audio: MusicTarget, songs: Record<string, Song>, opt
     return mix ? base * (mix.gains[track] ?? 0) : base;
   };
 
+  function addTrack(song: Song, out: AudioNode, intensity: string | null, id: string): Track {
+    const gain = context.createGain();
+    gain.gain.value = level(song, intensity, id);
+    const pan = song.tracks[id].pan;
+    let panner: StereoPannerNode | null = null;
+    if (pan) {
+      panner = context.createStereoPanner();
+      panner.pan.value = pan;
+      gain.connect(panner);
+      panner.connect(out);
+    } else gain.connect(out);
+    return { gain, input: gain, panner };
+  }
+
   function open(name: string, when: number, fade: number, section: string | null, intensity: string | null): Playing {
     const song = songs[name];
     const out = context.createGain();
     ramp(out.gain, fade > 0 ? 0 : 1, 1, when, fade);
     out.connect(mix);
-    const tracks = new Map<string, Track>();
-    for (const id of song.trackOrder) {
-      const gain = context.createGain();
-      gain.gain.value = level(song, intensity, id);
-      const pan = song.tracks[id].pan;
-      if (pan) {
-        const panner = context.createStereoPanner();
-        panner.pan.value = pan;
-        gain.connect(panner);
-        panner.connect(out);
-      } else gain.connect(out);
-      tracks.set(id, { gain, input: gain });
-    }
+    const tracks = new Map(song.trackOrder.map((id) => [id, addTrack(song, out, intensity, id)]));
     const entry = Math.max(0, song.progression.indexOf(findSection(song, section)));
     return { name, song, out, tracks, start: when, anchor: { tick: 0, entry }, next: null, scheduled: 0, until: Infinity, intensity };
   }
@@ -236,7 +239,7 @@ export function createMusic(audio: MusicTarget, songs: Record<string, Song>, opt
   function pump() {
     if (heldAt !== null) return;
     const now = context.currentTime;
-    const ahead = typeof document !== "undefined" && document.visibilityState === "hidden" ? HIDDEN_AHEAD : AHEAD;
+    const ahead = options.ahead ?? (typeof document !== "undefined" && document.visibilityState === "hidden" ? HIDDEN_AHEAD : AHEAD);
     for (const p of playing) {
       const to = tickOf(p, Math.min(now + ahead, p.until));
       // After a long stall, carry on from now instead of playing everything missed at once.
@@ -264,6 +267,47 @@ export function createMusic(audio: MusicTarget, songs: Record<string, Song>, opt
     pump,
     get song() {
       return current()?.name ?? null;
+    },
+    /** Takes an edited copy of the playing song without starting it over. */
+    replace(name: string, song: Song) {
+      songs[name] = song;
+      const p = current();
+      if (!p || p.name !== name) return;
+      const at = timeOf(p, p.scheduled);
+      p.song = song;
+      p.start = at - p.scheduled * secondsPerTick(song);
+      p.next = null;
+      if (p.anchor.entry >= song.progression.length) p.anchor = { ...p.anchor, entry: 0 };
+      for (const [id, track] of p.tracks) if (!song.tracks[id]) (track.gain.disconnect(), p.tracks.delete(id));
+      for (const id of song.trackOrder) {
+        const old: Track | undefined = p.tracks.get(id);
+        if (!old) p.tracks.set(id, addTrack(song, p.out, p.intensity, id));
+        else {
+          ramp(old.gain.gain, old.gain.gain.value, level(song, p.intensity, id), context.currentTime, 0.02);
+          if (old.panner) old.panner.pan.value = song.tracks[id].pan;
+          else if (song.tracks[id].pan) (old.gain.disconnect(), p.tracks.set(id, addTrack(song, p.out, p.intensity, id)));
+        }
+      }
+    },
+    /** Where the music is now: the section and the ticks into it. */
+    position(): { entry: number; section: string; tick: number } | null {
+      const p = current();
+      if (!p) return null;
+      const tick = Math.max(0, tickOf(p, heldAt ?? context.currentTime));
+      // A jump that was scheduled but not reached yet does not show.
+      for (const span of spans(p.song, p.anchor, tick + 1)) {
+        if (span.start + span.ticks > tick) return { entry: span.entry, section: span.section, tick: tick - span.start };
+      }
+      return null;
+    },
+    /** One note on one track, to hear what is being written. */
+    audition(song: Song, track: string, pitch: number, vel = 0.8) {
+      const out = context.createGain();
+      out.connect(mix);
+      const tracks = new Map([[track, addTrack(song, out, null, track)]]);
+      tracks.get(track)!.gain.gain.value = song.tracks[track].gain;
+      const p = { song, tracks, start: context.currentTime } as Playing;
+      voice(p, { at: 0, len: TICKS_PER_BEAT / 2, pitch, vel, track });
     },
     /** Silences the music where it is, or carries on from there. */
     hold(on: boolean) {

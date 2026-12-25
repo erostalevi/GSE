@@ -1,6 +1,7 @@
 /** The sounds and effects board. */
 import { type Effects } from "@gse/runtime/formats";
 import { type App, type View } from "./app.ts";
+import { composeKey, composeView, exportButton, stopPreview } from "./compose.ts";
 import { api, askName, choose, field, fileUrl, h, item, plus, section, toast } from "./core.ts";
 
 const soundFiles = (app: App) => app.project.overview.files.filter((f) => /\.(ogg|mp3|wav)$/i.test(f));
@@ -18,7 +19,23 @@ function playSound(path: string, volume = 1) {
   void audio.play().catch(() => toast("This sound cannot be played here", true));
 }
 
+let mode: "Files" | "Music" = "Files";
+
 export function soundsView(app: App): View {
+  const tabs = h("div", { class: "tabs modes" }, (["Files", "Music"] as const).map((name) => h("button", { "aria-pressed": String(mode === name), onClick: () => {
+    mode = name;
+    if (name === "Files") stopPreview();
+    app.render();
+  } }, name)));
+  if (mode === "Files") return { ...filesView(app), header: [tabs] };
+  const view = composeView(app);
+  return { ...view, header: [tabs, exportButton(app)] };
+}
+
+export const soundsKey = (event: KeyboardEvent) => mode === "Music" && composeKey(event);
+export { stopPreview };
+
+function filesView(app: App): View {
   const [path, data] = effects(app);
   const change = (edit: (e: Effects) => void) => {
     if (app.project.text(path) === undefined) {

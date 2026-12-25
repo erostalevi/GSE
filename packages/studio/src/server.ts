@@ -12,7 +12,7 @@ import { gunzipSync } from "node:zlib";
 import { connect, createShare, type Presence, type Saver } from "./collab.ts";
 import { HOST, MAX_GIT, openHistory, type Author, type Branch, type History } from "./history.ts";
 import { mergeFile } from "./merge.ts";
-import { kindOf, limitOf, MAX_ART_BYTES, MAX_BYTES, openProject, StudioError, type Project } from "./project.ts";
+import { kindOf, limitOf, MAX_ART_BYTES, MAX_BYTES, MAX_WAV_BYTES, openProject, StudioError, type Project } from "./project.ts";
 
 export interface Game {
   url: string;
@@ -367,7 +367,12 @@ export async function startStudio(options: StudioOptions) {
         return response.end(data);
       }
       case "PUT export":
-        return send(response, 200, { path: await project.exportFile(url.searchParams.get("sheet") ?? "", url.searchParams.get("file") ?? "", await body(request, MAX_ART_BYTES)) });
+        {
+        const song = url.searchParams.get("song");
+        const file = url.searchParams.get("file") ?? "";
+        const data = await body(request, file.endsWith(".wav") ? MAX_WAV_BYTES : MAX_ART_BYTES);
+        return send(response, 200, { path: await project.exportFile(song === null ? "sheet" : "song", song ?? url.searchParams.get("sheet") ?? "", file, data) });
+      }
       case "PUT file":
         const base = request.headers["x-gse-base"];
         await saver.write(path, await body(request, limitOf(path)), base === undefined ? undefined : text(base));

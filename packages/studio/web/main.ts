@@ -5,7 +5,7 @@ import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/space-grotesk/700.css";
 import "./style.css";
 import { TABS, type App, type View } from "./app.ts";
-import { soundsView } from "./assets.ts";
+import { soundsKey, soundsView, stopPreview } from "./assets.ts";
 import { inputView } from "./input.ts";
 import { codeView } from "./code.ts";
 import { api, createProject, h, menu, signIn, toast } from "./core.ts";
@@ -48,6 +48,7 @@ async function boot() {
     },
     go(tab) {
       if (tab !== "Play") stopPlaying();
+      if (tab !== "Sounds") stopPreview();
       app.tab = tab;
       app.render();
     },
@@ -128,6 +129,7 @@ async function boot() {
     if (command && event.key.toLowerCase() === "z") return (event.preventDefault(), event.shiftKey ? project.redo() : project.undo());
     if (app.tab === "Level") levelKey(event);
     if (app.tab === "Sprites") spriteKey(event);
+    if (app.tab === "Sounds") soundsKey(event);
   });
 
   // Edits made in another editor show up here.

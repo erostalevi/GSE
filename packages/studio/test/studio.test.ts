@@ -130,13 +130,22 @@ test("exports only land in the sheet's export folder", async () => {
   const dir = await copy();
   const project = await openProject(dir);
   const name = (await project.files()).find((f) => f.startsWith("sheets/"))!.slice("sheets/".length, -".sheet.json".length);
-  assert.equal(await project.exportFile(name, "frame-1.png", Buffer.from("x")), `exports/${name}/frame-1.png`);
+  assert.equal(await project.exportFile("sheet", name, "frame-1.png", Buffer.from("x")), `exports/${name}/frame-1.png`);
   assert.equal(await readFile(join(dir, "exports", name, "frame-1.png"), "utf8"), "x");
-  for (const file of ["../a.png", "a/b.png", "a.js", ".png"]) await assert.rejects(project.exportFile(name, file, Buffer.from("x")), /not a name/, file);
-  await assert.rejects(project.exportFile("../levels", "a.png", Buffer.from("x")), /no such sheet/);
+  for (const file of ["../a.png", "a/b.png", "a.js", ".png"]) await assert.rejects(project.exportFile("sheet", name, file, Buffer.from("x")), /not a name/, file);
+  await assert.rejects(project.exportFile("sheet", "../levels", "a.png", Buffer.from("x")), /no such sheet/);
   assert.ok(!(await project.files()).some((f) => f.startsWith("exports/")), "history and games never see them");
   const outside = await mkdtemp(join(tmpdir(), "gse-outside-"));
   await rm(join(dir, "exports"), { recursive: true });
   await symlink(outside, join(dir, "exports"));
-  await assert.rejects(project.exportFile(name, "a.png", Buffer.from("x")), /outside the project/);
+  await assert.rejects(project.exportFile("sheet", name, "a.png", Buffer.from("x")), /outside the project/);
+});
+
+test("songs export sound and MIDI files only", async () => {
+  const project = await openProject(await copy());
+  await project.write("fx/tune.music.json", JSON.stringify({ format: 1, bpm: 100 }));
+  assert.equal(await project.exportFile("song", "tune", "tune-full.wav", Buffer.alloc(40 * 1024 * 1024)), "exports/tune/tune-full.wav");
+  assert.equal(await project.exportFile("song", "tune", "tune.mid", Buffer.from("x")), "exports/tune/tune.mid");
+  await assert.rejects(project.exportFile("song", "tune", "a.png", Buffer.from("x")), /not a name/);
+  await assert.rejects(project.exportFile("song", "none", "a.mid", Buffer.from("x")), /no such song/);
 });
