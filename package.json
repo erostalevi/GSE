@@ -7,7 +7,7 @@
   "workspaces": ["packages/schema", "packages/compile", "packages/runtime", "packages/net", "packages/studio", "packages/cli"],
   "scripts": {
     "build": "npm run build -w @gse/schema -w @gse/compile -w @gse/runtime -w @gse/net -w @gse/studio -w @gse/cli",
-    "test": "node --test \"packages/*/test/*.test.ts\""
+    "test": "node --test --test-force-exit --test-timeout=120000 \"packages/*/test/*.test.ts\""
   },
   "devDependencies": {
     "typescript": "^7.1.2",

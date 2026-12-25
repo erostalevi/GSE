@@ -7,7 +7,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { devNull } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { kindOf, MAX_BYTES, StudioError } from "./project.ts";
 
@@ -53,6 +52,9 @@ export interface Branch {
 const GIT = (process.env.PATH ?? "").split(delimiter).filter(isAbsolute)
   .map((dir) => join(dir, process.platform === "win32" ? "git.exe" : "git")).find(existsSync) ?? "git";
 
+/** "Read nothing", as Git spells it everywhere; Git for Windows rejects `\\\\.\\nul`. */
+const NOTHING = "/dev/null";
+
 /** Names and messages come from guests and end up in the log that is parsed back. */
 const clean = (value: string) => value.replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 200);
 
@@ -66,10 +68,10 @@ function run(gitDir: string, workTree: string, args: string[], input?: Buffer, a
   const email = `${author.user}@studio.local`;
   const name = clean(author.name);
   Object.assign(env, {
-    GIT_DIR: gitDir, GIT_WORK_TREE: workTree, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0",
+    GIT_DIR: gitDir, GIT_WORK_TREE: workTree, GIT_CONFIG_GLOBAL: NOTHING, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0",
     GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email,
   });
-  const settings = [`core.hooksPath=${devNull}`, "core.fsmonitor=false", "core.autocrlf=false", "core.quotePath=false", "commit.gpgSign=false"];
+  const settings = [`core.hooksPath=${NOTHING}`, "core.fsmonitor=false", "core.autocrlf=false", "core.quotePath=false", "commit.gpgSign=false"];
   return new Promise((resolve, reject) => {
     const child = spawn(GIT, [...settings.flatMap((s) => ["-c", s]), ...args], { cwd: workTree, env });
     const out: Buffer[] = [];

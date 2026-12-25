@@ -252,3 +252,9 @@ A second automated review of the new code found these; all are fixed.
 - There is no release tag, so no published window host: installing compiles it with Rust.
 - Studio does not create invites across the internet, and online play is for LAN or nearby
   servers.
+
+## History on Windows
+
+Git for Windows refuses Node's `os.devNull` (`\\.\nul`) as a config file, so History did not
+start. Studio now gives Git `/dev/null`, which it accepts on every system. Tests now end on
+failure instead of waiting on open servers, and a CI job stops after 30 minutes.
