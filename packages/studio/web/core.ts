@@ -161,16 +161,22 @@ export function createProject(onChange: () => void) {
   const hash = async (value: string) =>
     [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-  async function load() {
+  /** Reads the project: every file, or only the ones named and any not read yet. */
+  async function load(changed?: ReadonlySet<string>) {
     overview = await api<Overview>("GET", "project");
     const wanted = overview.files.filter((f) => f.endsWith(".json") || f.endsWith(".gse"));
-    const contents = await Promise.all(wanted.map(async (path) => {
+    const contents = await Promise.all(wanted.filter((f) => !changed || changed.has(f) || !text.has(f)).map(async (path) => {
       const response = await fetch(fileUrl(path));
-      return [path, await response.text()] as const;
+      // An error must not become the file's text: what was here before stays.
+      return [path, response.ok ? await response.text() : text.get(path)] as const;
     }));
-    text.clear();
-    parsed.clear();
-    for (const [path, value] of contents) text.set(path, value);
+    const present = new Set(wanted);
+    for (const path of [...text.keys()]) if (!present.has(path)) (text.delete(path), parsed.delete(path));
+    for (const [path, value] of contents) {
+      if (value === undefined || text.get(path) === value) continue;
+      text.set(path, value);
+      parsed.delete(path);
+    }
     onChange();
   }
 
@@ -189,7 +195,8 @@ export function createProject(onChange: () => void) {
       if (saved.held) toast("Sent to the host, who has to accept code changes");
       overview = await api<Overview>("GET", "project");
       if (value !== null) {
-        const stored = await (await fetch(fileUrl(path))).text();
+        const response = await fetch(fileUrl(path));
+        const stored = response.ok ? await response.text() : value;
         // Unless something newer was typed or painted while saving.
         if (text.get(path) === value) (text.set(path, stored), parsed.delete(path));
       }

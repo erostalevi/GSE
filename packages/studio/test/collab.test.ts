@@ -131,3 +131,10 @@ test("a link planted in a project is never written through", async () => {
   await rm(join(root, "code", "objects", "a.gse.saving"));
   await rm(outside);
 });
+
+test("an oversized file is refused before it is held or remembered", async () => {
+  const guest = await connect(local(await share.invite("bea", true, 1)));
+  const huge = Buffer.alloc(9 * 1024 * 1024, 32).toString("base64");
+  await assert.rejects(guest.call("write", { path: "code/objects/a.gse", data: huge }), /too large/);
+  await assert.rejects(guest.call("write", { path: "levels/main.level.json", data: huge }), /too large/);
+});

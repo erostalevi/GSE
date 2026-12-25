@@ -567,6 +567,8 @@ export async function runGame(files: GameFiles) {
       context.globalCompositeOperation = "destination-in";
       context.drawImage(image, 0, 0);
       tinted.set(key, copy);
+      // A script may animate a tint; the oldest colours are made again if they come back.
+      if (tinted.size > 64) tinted.delete(tinted.keys().next().value!);
     }
     return copy;
   }

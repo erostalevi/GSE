@@ -10,7 +10,8 @@ const files = ["package.json", ...["schema", "runtime", "net", "compile", "studi
 for (const file of files) {
   const pkg = JSON.parse(readFileSync(file, "utf8"));
   pkg.version = version;
-  if (pkg.dependencies?.["@gse/schema"]) pkg.dependencies["@gse/schema"] = version;
+  // Every package of this repository pins its siblings; a stale pin would be looked up on npm.
+  for (const name of Object.keys(pkg.dependencies ?? {})) if (name.startsWith("@gse/")) pkg.dependencies[name] = version;
   writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
 }
 const cargo = "host/Cargo.toml";

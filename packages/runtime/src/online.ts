@@ -104,7 +104,7 @@ export function worldRules(id: string, files: Pick<GameFiles, "json" | "scripts"
       // Saving is each device's own affair.
       for (const output of world.step(inputs)) if (output.kind !== "save") context?.emit("output", output);
       state.tapped = {};
-      state.world = plain(world.snapshot());
+      state.world = plain(world.state);
     },
   };
 }

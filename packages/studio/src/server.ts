@@ -328,7 +328,7 @@ async function window(request: IncomingMessage, origin: string, token: string, o
   return { opened: !!open, address };
 }
 
-const SCREENS = ["Level", "Sprites", "Characters", "Sounds", "Code", "Play"];
+const SCREENS = ["Level", "Sprites", "Input", "Sounds", "Code", "Play"];
 
 export async function startStudio(options: StudioOptions) {
   const { edit } = options;

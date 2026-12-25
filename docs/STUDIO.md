@@ -597,3 +597,29 @@ is missing or unreadable loses nothing. Tested in `studio.test.ts` and by hand.
 **Tests.** New unit tests for the trash, the note limits, the ids and the pause. In a browser:
 two strokes around a quick frame switch, then one undo. Not exercised: the guest push of a
 large cel and songs in a real online room.
+
+## Second pass: security and performance
+
+**Objective.** Small fixes from an independent review; no redesign.
+
+| Problem | Fix | File |
+|---|---|---|
+| A new version number left `@gse/*` pins behind, so the release would fail and npm would look for them publicly | every sibling pin follows the version | `scripts/set-version.mjs` |
+| A guest could fill the host's memory with oversized files | size checked before anything is held or remembered | `src/collab.ts` |
+| Six slow requests without a key locked every guest out | only bodies over 64 KB count toward the limit; 120 s request timeout | `src/collab.ts` |
+| A failed read became the file's content in the editor | the previous content stays | `web/core.ts` |
+| Every save fetched the whole project again | only changed files; everything after a lost connection | `web/core.ts`, `web/main.ts` |
+| An animated tint kept a canvas per colour | at most 64 kept | `runtime/src/player.ts` |
+| Online rooms copied the world twice per tick | once | `runtime/src/online.ts` |
+| Atlas inputs were hashed on every overview | once per file version | `src/project.ts` |
+| The Input screen could not open in its own window | screen list corrected | `src/server.ts` |
+| A scripted key event on the window raised an error | target checked | `web/main.ts` |
+
+**Risks and pending.** The six-slot limit still applies to large uploads, so a hostile
+machine on the same network can delay a guest's large save, though no longer their other
+requests. `cargo audit` is not installed, so Rust dependencies were not checked against
+advisories; `npm audit` reports none.
+
+**Tests.** A unit test for the guest size limit. By running: the version bump on a copy, and
+an outside edit in a browser fetching only the changed file. Not timed: the performance
+changes. Not tried: a slow-request attack against the new limit.

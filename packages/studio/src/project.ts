@@ -131,6 +131,16 @@ export async function openProject(root: string, around: Around = (_, change) => 
     }
   }
 
+  const digests = new Map<string, { stamp: string; digest: string }>();
+  /** A file's hash, worked out again only when the file has changed. */
+  async function digestOf(path: string): Promise<string> {
+    const info = await stat(await locate(path), { bigint: true });
+    const stamp = `${info.mtimeNs}:${info.size}:${info.ino}`;
+    let found = digests.get(path);
+    if (found?.stamp !== stamp) digests.set(path, (found = { stamp, digest: createHash("sha256").update(await read(path)).digest("hex") }));
+    return found.digest;
+  }
+
   async function read(path: string): Promise<Buffer> {
     const full = await locate(path);
     const info = await stat(full).catch(() => null);
@@ -254,8 +264,7 @@ export async function openProject(root: string, around: Around = (_, change) => 
           const missing = inputs.filter((input) => !list.includes(input));
           for (const input of missing) note(path, `the atlas input ${input} is missing`);
           if (!missing.length && inputs.length) {
-            const digests = await Promise.all(inputs.map(async (input) => createHash("sha256").update(await read(input)).digest("hex")));
-            const hash = createHash("sha256").update(buildKey(sheet.atlas, digests)).digest("hex");
+            const hash = createHash("sha256").update(buildKey(sheet.atlas, await Promise.all(inputs.map(digestOf)))).digest("hex");
             if (hash !== sheet.atlas.hash) note(path, "the atlas is out of date; open it in Sprites, Atlas, and rebuild", "warning");
           }
         }

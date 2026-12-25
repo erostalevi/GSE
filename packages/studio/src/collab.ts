@@ -9,15 +9,17 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { networkInterfaces } from "node:os";
 import { MAX_GIT, userName, type Author, type History } from "./history.ts";
-import { kindOf, MAX_ART_BYTES, StudioError, type Project } from "./project.ts";
+import { kindOf, limitOf, MAX_ART_BYTES, StudioError, type Project } from "./project.ts";
 
 // Base64 inside an encrypted message; a push or clone is the largest thing sent.
 const MAX_MESSAGE = Math.ceil(MAX_GIT * 1.4) + 4096;
 const MAX_FILE_MESSAGE = Math.ceil(MAX_ART_BYTES * 1.4) + 4096;
 /** Refused requests allowed per address and minute. */
 const MAX_REFUSED = 30;
-/** Requests being read at once, before their key is checked. */
+/** Large requests being read at once, before their key is checked. */
 const MAX_READING = 6;
+/** Polls and reads are under this, so slow large requests cannot shut them out. */
+const SMALL = 64 * 1024;
 const WINDOW = 5 * 60_000;
 const MAX_HELD = 100;
 
@@ -157,6 +159,8 @@ export function createShare(project: Project, saver: Saver, changed: () => void,
         const path = word(input.path);
         const content = Buffer.from(word(input.data, MAX_FILE_MESSAGE), "base64");
         const base = input.base === undefined ? undefined : word(input.base);
+        // Before anything of it is held or remembered.
+        if (content.length > limitOf(path)) throw new StudioError(`${path} is too large`, 413);
         if (kindOf(path) === "code") {
           if (!invite.code) throw new StudioError("the host has not let you change code", 403);
           if (!heldFor(invite, path) && held.size >= MAX_HELD) throw new StudioError("too many changes are waiting for the host", 429);
@@ -215,9 +219,11 @@ export function createShare(project: Project, saver: Saver, changed: () => void,
         if (request.method !== "POST" || request.url !== "/collab" || !invite) return refuse();
         let input: Record<string, unknown>;
         try {
-          if (reading >= MAX_READING) return response.writeHead(429).end();
-          reading++;
-          input = unseal(invite.key, `req:${id}`, await collect(request).finally(() => reading--));
+          const length = Number(request.headers["content-length"] ?? Infinity);
+          const large = !(length <= SMALL);
+          if (large && reading >= MAX_READING) return response.writeHead(429).end();
+          if (large) reading++;
+          input = unseal(invite.key, `req:${id}`, await collect(request).finally(() => large && reading--));
         } catch {
           return refuse();
         }
@@ -241,6 +247,7 @@ export function createShare(project: Project, saver: Saver, changed: () => void,
         response.writeHead(200, { "Content-Type": "application/octet-stream" }).end(seal(invite.key, `res:${id}:${rid}`, answer));
       })().catch(() => response.destroy());
     });
+    server.requestTimeout = 120_000;
     await new Promise<void>((resolve) => server!.listen(0, "0.0.0.0", resolve));
   }
 

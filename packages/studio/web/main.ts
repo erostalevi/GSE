@@ -123,7 +123,7 @@ async function boot() {
 
   document.body.replaceChildren(header, h("div", { class: "body" }, left, main, right), footer);
   addEventListener("keydown", (event) => {
-    const typing = (event.target as HTMLElement).closest("input, textarea, select, dialog, .cm-editor");
+    const typing = event.target instanceof Element && event.target.closest("input, textarea, select, dialog, .cm-editor");
     if (typing) return;
     const command = event.metaKey || event.ctrlKey;
     if (command && event.key.toLowerCase() === "z") return (event.preventDefault(), event.shiftKey ? project.redo() : project.undo());
@@ -141,10 +141,20 @@ async function boot() {
     toast("Code changed outside Studio, so the game was stopped", true);
     app.render();
   });
-  events.onmessage = () => {
+  const changed = new Set<string>();
+  events.onmessage = (event) => {
+    for (const path of JSON.parse(event.data) as string[]) changed.add(path);
     clearTimeout(reload);
-    reload = setTimeout(() => void project.saving().then(() => project.load()), 300);
+    reload = setTimeout(() => void project.saving().then(() => {
+      const paths = new Set(changed);
+      changed.clear();
+      return project.load(paths);
+    }), 300);
   };
+  // Changes made while the connection was down were never named.
+  let dropped = false;
+  events.onerror = () => (dropped = true);
+  events.onopen = () => void (dropped && ((dropped = false), project.load()));
   await project.load();
   await refreshCollab(app);
   startPresence(app);
