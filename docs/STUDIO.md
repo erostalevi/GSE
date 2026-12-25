@@ -391,3 +391,10 @@ player's input, so a menu object works on its own (before, they read nothing).
 
 **Limits.** 100 items, 500 characters each.
 **Tests.** `world.test.ts`, `text.test.ts`.
+
+## Volume from scripts
+
+`level.volume("music" | "effects", 0 to 1)` sets a volume, and without a value reads it, for
+a settings menu. It is kept per device (`gse:volume`), outside save slots. 1 is the game's
+own mix (music plays at 0.35 of full scale). **Limit.** Online it is not applied: the value
+is in the shared world. **Tests.** `world.test.ts`.

@@ -49,6 +49,9 @@ export interface GameFiles {
 const HISTORY = TICKS * 10;
 const STASH = "gse:state";
 const SLOT_KEY = "gse:slot";
+const VOLUME_KEY = "gse:volume";
+/** How loud music is at full volume, under the sound effects. */
+const MUSIC = 0.35;
 
 /** "../levels/arena.level.json" with folder "levels" gives "arena". */
 export function byName<T>(files: Record<string, unknown>, folder: string, suffix: string, parse: (v: unknown, where: string) => T) {
@@ -85,6 +88,20 @@ export async function runGame(files: GameFiles) {
   let loaded: Progress = files.remote ? { values: {} } : await progress.load(slot);
   const asked = levels[query.get("level") ?? ""] ? query.get("level")! : null;
   let levelName = asked ?? loaded.level ?? files.start;
+  const chosen = ((await store.get(VOLUME_KEY).catch(() => null)) ?? {}) as { music?: unknown; effects?: unknown };
+  const level01 = (v: unknown) => (typeof v === "number" && v >= 0 && v <= 1 ? v : 1);
+  let volume = { music: level01(chosen.music), effects: level01(chosen.effects) };
+  let applied = "";
+  /** Follows what scripts set, and keeps it for next time. */
+  function hear(next: WorldState["volume"]) {
+    const text = JSON.stringify(next);
+    if (text === applied) return;
+    if (applied) void store.set(VOLUME_KEY, next).catch(() => {});
+    applied = text;
+    volume = { ...next };
+    audio.setVolume("music", MUSIC * next.music);
+    audio.setVolume("sfx", next.effects);
+  }
   // The level on screen; scripts may move the game to another.
   let level = levels[levelName];
   let shown = levelName;
@@ -118,7 +135,6 @@ export async function runGame(files: GameFiles) {
       ([name, file]) => (urls[file] ? audio.load({ [name]: urls[file] }).catch((e: Error) => fail(e.message)) : fail(`there is no file ${file}`)),
     ),
   );
-  audio.setVolume("music", 0.35);
 
   const view = files.view ?? { width: 384, height: 216 };
   const canvas = files.canvas ?? embedded()?.canvas ?? document.body.appendChild(document.createElement("canvas"));
@@ -146,7 +162,7 @@ export async function runGame(files: GameFiles) {
     }
   }
   let board = boards[levelName];
-  const make = () => createWorld({ levels: boards, start: levelName, types, sheets, scripts, players: files.players, seed: 1 + Math.floor(Math.random() * 1e6), saved, checkpoint, slot, onError: fail });
+  const make = () => createWorld({ levels: boards, start: levelName, types, sheets, scripts, players: files.players, seed: 1 + Math.floor(Math.random() * 1e6), saved, checkpoint, slot, volume, onError: fail });
   let world = make();
 
   // Put a match back after a code change reloaded the page.
@@ -474,6 +490,8 @@ export async function runGame(files: GameFiles) {
     }
     if (switching) return input.endUpdate();
     saveRequests();
+    // Online, the volume in the shared world is not this player's to follow.
+    hear(world.state.volume);
     if (building) {
       build(dt);
       camera.update(dt);

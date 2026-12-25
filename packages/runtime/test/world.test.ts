@@ -362,3 +362,11 @@ function onTick() {
   assert.equal(world.state.hud.done.text, "yes", "the timer had half its time left");
   assert.ok(me().x > x);
 });
+
+test("level.volume reads and sets a volume between 0 and 1", async () => {
+  const knob = await script("objects/hero", `function onTick() { hud("v", level.volume("music") + " " + level.volume("effects", 4)); level.volume("music", 0.25); }`);
+  const world = createWorld({ level: level(), types: { ...types, hero: { ...types.hero, code: "objects/hero" } }, scripts: { "objects/hero": knob }, players: 1, volume: { music: 0.5, effects: 0 } });
+  world.step();
+  assert.equal(world.state.hud.v.text, "0.5 1");
+  assert.deepEqual(world.state.volume, { music: 0.25, effects: 1 });
+});

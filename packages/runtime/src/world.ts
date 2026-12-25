@@ -119,6 +119,8 @@ export interface WorldState {
   nextId: number;
   freeze: number;
   paused: boolean;
+  /** The player's own choices, from 0 to 1; stored per device, outside save slots. */
+  volume: { music: number; effects: number };
   /** Set by `level.end()`: the players may start again. */
   ended: boolean;
   hud: Record<string, HudText>;
@@ -157,6 +159,7 @@ export interface WorldOptions {
   checkpoint?: WorldState["checkpoint"];
   /** The save slot in use. */
   slot?: string;
+  volume?: WorldState["volume"];
   onError?: (message: string) => void;
 }
 
@@ -268,7 +271,7 @@ export function createWorld(options: WorldOptions) {
   const kind = (tile: number): TileKind => (tile === 1 ? "solid" : tile === 2 ? "oneway" : "empty");
 
   let state: WorldState = {
-    level: first, checkpoint: options.checkpoint ?? null, tiles: freshTiles(level), tileStamp: "", tick: 0, seed: (options.seed ?? 1) % 2147483647 || 1, nextId: 1, freeze: 0, paused: false, ended: false, hud: {}, started: false,
+    level: first, checkpoint: options.checkpoint ?? null, tiles: freshTiles(level), tileStamp: "", tick: 0, seed: (options.seed ?? 1) % 2147483647 || 1, nextId: 1, freeze: 0, paused: false, volume: { music: 1, effects: 1, ...options.volume }, ended: false, hud: {}, started: false,
     objects: [], shared: structuredClone(options.saved ?? {}), timers: [], previous: {},
   };
   stale = true;
@@ -438,6 +441,12 @@ export function createWorld(options: WorldOptions) {
         if (!base || at < 0) return 0;
         const changed = Object.hasOwn(state.tiles.changed, name) ? state.tiles.changed[name] : undefined;
         return changed?.[at] ?? base[at];
+      },
+      /** Reads a volume, or sets it: `level.volume("music", 0.5)`. */
+      volume: (group: "music" | "effects", value?: number) => {
+        if (group !== "music" && group !== "effects") return void complain(`${script}: volume is "music" or "effects"`);
+        if (value !== undefined && Number.isFinite(value)) state.volume[group] = Math.max(0, Math.min(1, value));
+        return state.volume[group];
       },
       get paused() { return state.paused; },
       /** Stops everything but objects whose type has `whilePaused`. */
