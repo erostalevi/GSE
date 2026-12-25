@@ -14,6 +14,7 @@ interface State {
 let app: App;
 let url: string | null = null;
 let trustNeeded = false;
+let trustReason = "";
 let starting = false;
 let frame: HTMLIFrameElement | null = null;
 let source = "";
@@ -72,11 +73,17 @@ async function start() {
     url = (await api<{ url: string }>("POST", "play")).url;
     trustNeeded = false;
   } catch (error) {
-    if ((error as { status?: number }).status === 409) trustNeeded = true;
+    if ((error as { status?: number }).status === 409) (trustNeeded = true), (trustReason = (error as Error).message);
     else toast((error as Error).message, true);
   }
   starting = false;
   app.render();
+}
+
+/** The service stopped the game; the next Play asks, and says what changed. */
+export function forgetGame() {
+  stopPlaying();
+  url = null;
 }
 
 export function stopPlaying() {
@@ -93,6 +100,7 @@ export function playView(target: App): View {
       return { main: h("div", { class: "center" },
         h("h1", {}, "Run this project's code?"),
         h("p", { class: "dim" }, "Playing installs the project's packages and runs its code with your permissions. Only do this for projects from people you trust."),
+        h("p", { class: "mono" }, trustReason),
         h("div", { class: "row" },
           h("button", { class: "outline", onClick: () => app.go("Level") }, "Cancel"),
           h("button", { class: "primary", onClick: async () => { await api("POST", "trust"); trustNeeded = false; await start(); } }, "Trust and play"))) };

@@ -134,7 +134,8 @@ client <-->  game server: inputs up, state down
 To play over the internet you host two things:
 
 1. **The master**, once, for all your games. On a machine with a domain: `GSE_MASTER_KEY=<secret> MASTER_DOMAIN=master.example.com docker compose -f deploy/master/compose.yaml up -d`
-2. **One or more game servers**, from your game's `server/` folder. See its README.
+   For one key per game server, set `GSE_MASTER_KEYS="scl:<secret>,mia:<secret>"` (ids match `GSE_SERVER_ID`) instead of `GSE_MASTER_KEY`; each server then registers only itself.
+2. **One or more game servers**, from your game's `server/` folder. See its README. Behind a reverse proxy, set `GSE_SERVER_TRUST_PROXY=1` and do not publish the plain port.
 
 Then set `multiplayer.master` in the game's manifest.
 
@@ -149,6 +150,7 @@ Games are not signed with paid certificates.
 
 - Anyone with a bundled game can extract its files. Never put secrets in a game.
 - Keep the master registration key in the server's environment only.
+- Set `GSE_SERVER_TRUST_PROXY=1` (game server) or `GSE_MASTER_TRUST_PROXY=1` (master) only behind your own reverse proxy, with the plain port unpublished; the compose file already does this for the master.
 - The install command runs code from this repository; read the script first if you prefer.
 
 ## Contributing

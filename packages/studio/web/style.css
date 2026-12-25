@@ -98,6 +98,7 @@ dialog.wide { width: min(760px, 92vw); max-height: 88vh; }
 .invite { display: flex; flex-direction: column; gap: 14px; }
 .invite p { margin: 0; }
 .diff { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.diff > div { min-width: 0; }
 .diff pre { margin: 4px 0; padding: 8px; background: var(--bg); max-height: 240px; overflow: auto; font: 11px var(--mono); user-select: text; }
 .avatar { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: var(--blue); color: #14141c; font-weight: 700; font-size: 11px; text-transform: uppercase; }
 .badge { margin-left: 6px; padding: 0 6px; border-radius: 8px; background: var(--play); color: #1a1206; font-size: 11px; }

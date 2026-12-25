@@ -8,9 +8,10 @@ import { TABS, type App, type View } from "./app.ts";
 import { charactersView, soundsView } from "./assets.ts";
 import { codeView } from "./code.ts";
 import { api, createProject, h, menu, signIn, toast } from "./core.ts";
+import { openGit, openHistory } from "./history.ts";
 import { openInvite, refreshCollab, startPresence, status } from "./invite.ts";
 import { levelKey, levelView } from "./level.ts";
-import { playView, stopPlaying } from "./play.ts";
+import { playView, stopPlaying, forgetGame } from "./play.ts";
 import { spritesView } from "./sprites.ts";
 import { startView } from "./start.ts";
 
@@ -79,7 +80,9 @@ async function boot() {
       h("button", { class: "icon", "aria-label": "Undo", title: "Undo", disabled: !project.canUndo, onClick: () => project.undo() }, "↶"),
       h("button", { class: "icon", "aria-label": "Redo", title: "Redo", disabled: !project.canRedo, onClick: () => project.redo() }, "↷"),
       ...status.peers.map((p) => h("span", { class: "avatar", title: `${p.name}${p.screen ? ` · ${p.screen}` : ""}` }, p.name.slice(0, 2))),
-      overview.guest ? h("span", { class: "dim" }, `guest · ${overview.guest.code ? "art and code" : "levels and art"}`)
+      overview.guest ? h("span", { class: "dim" }, `guest · ${overview.guest.readOnly ? "can look" : overview.guest.code ? "art and code" : "levels and art"}`)
+        : h("button", { class: "outline", onClick: () => void openHistory(app) }, "History"),
+      overview.guest ? h("button", { class: "outline", onClick: () => void openGit(overview.guest!.user) }, "Git")
         : h("button", { class: "outline", onClick: () => openInvite(app) }, "Invite", status.held.length > 0 && h("span", { class: "badge" }, String(status.held.length))),
       h("button", { class: "play", disabled: !!overview.guest, title: overview.guest ? "Only the host can run the game" : "", onClick: () => app.go("Play") }, "▶ Play"),
     );
@@ -128,6 +131,11 @@ async function boot() {
   let reload: ReturnType<typeof setTimeout> | undefined;
   const events = new EventSource("/api/events");
   events.addEventListener("collab", () => void refreshCollab(app));
+  events.addEventListener("untrusted", () => {
+    forgetGame();
+    toast("Code changed outside Studio, so the game was stopped", true);
+    app.render();
+  });
   events.onmessage = () => {
     clearTimeout(reload);
     reload = setTimeout(() => void project.saving().then(() => project.load()), 300);

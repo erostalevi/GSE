@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { createNetClient, type GameEvent } from "../src/client.ts";
 import { decode, encode } from "../src/codec.ts";
@@ -159,6 +161,118 @@ test("per server keys, and a master URL that would leak the key is refused", asy
   assert.equal(await post("nope", "mia"), 401);
   await assert.rejects(server({ master: { url: "http://master.example.com", key: KEY } }), /https/);
   assert.equal(rateKey("2001:db8:1:2:3:4:5:6"), "2001:db8:1:2");
+});
+
+test("wrong room codes and new connections are limited per address, across sockets", async () => {
+  const s = await server({ missedJoinsPerMinutePerAddress: 2, connectionsPerMinutePerAddress: 4 });
+  const enter = async (code?: string) => {
+    const client = raw(s.port);
+    await client.open;
+    client.hello();
+    client.send(code ? { t: "join", code } : { t: "create" });
+    await until(() => client.received.some((m) => m.t === "joined" || m.t === "error"));
+    return { client, reply: client.received.find((m) => m.t === "joined" || m.t === "error") };
+  };
+  const room = (await enter()).reply.code;
+  for (let i = 0; i < 2; i++) assert.equal((await enter("x-AAAAAA")).reply.code, "no-such-room");
+  const blocked = await enter(room);
+  assert.equal(blocked.reply.code, "rate-limited", "even the right code, so nothing is learned");
+  blocked.client.send({ t: "ping", n: 1 });
+  await until(() => blocked.client.received.some((m) => m.t === "pong"));
+  assert.equal(await raw(s.port).closed, 1013);
+});
+
+test("IPv6 is grouped by /64 however it is written", () => {
+  for (const address of ["2001:db8::1", "2001:0DB8:0:0:ffff::9", "2001:db8::1.2.3.4", "2001:db8::2%en0"]) {
+    assert.equal(rateKey(address), "2001:db8:0:0", address);
+  }
+  assert.notEqual(rateKey("2001:db8:0:1::1"), rateKey("2001:db8::1"));
+  assert.equal(rateKey("::1"), "0:0:0:0");
+  assert.equal(rateKey("::ffff:10.0.0.1"), "::ffff:10.0.0.1");
+  assert.equal(rateKey("10.0.0.1"), "10.0.0.1");
+});
+
+test("a full address table does not refuse heartbeats, and bad keys stay limited", async () => {
+  const master = await createMaster({
+    key: KEY, port: 0, host: "127.0.0.1", trustProxy: true, maxAddresses: 2, requestsPerMinute: 3,
+  });
+  cleanup.push(() => master.close());
+  const post = (key: string, from: string) =>
+    fetch(`http://127.0.0.1:${master.port}/v1/servers`, {
+      method: "POST", headers: { authorization: `Bearer ${key}`, "x-forwarded-for": from },
+      body: JSON.stringify({ id: "a", name: "a", urls: ["wss://a.example.com"], game: "hard", version: "1" }),
+    }).then((r) => r.status);
+  await post("nope", "10.0.0.1");
+  await post("nope", "10.0.0.2");
+  assert.equal(await post(KEY, "10.0.0.3"), 204);
+  for (let i = 0; i < 3; i++) assert.equal(await post("nope", "10.0.0.4"), 401);
+  assert.equal(await post("nope", "10.0.0.4"), 429);
+  assert.equal(await post(KEY, "10.0.0.4"), 429, "the limit must not reveal a right guess");
+});
+
+test("a socket that leaves its room is idle-timed-out again", async () => {
+  const s = await server({ idleMs: 100 });
+  const client = raw(s.port);
+  await client.open;
+  client.hello();
+  client.send({ t: "create" });
+  await until(() => client.received.some((m) => m.t === "joined"));
+  await sleep(200);
+  assert.equal(client.socket.readyState, WebSocket.OPEN);
+  client.send({ t: "leave" });
+  assert.equal(await client.closed, 1008);
+});
+
+test("what a player sends is not written to the log", async () => {
+  const lines: string[] = [];
+  const s = await server({ log: (line) => void lines.push(line) });
+  const client = raw(s.port);
+  await client.open;
+  client.socket.send("secret\nforged line");
+  await until(() => client.received.some((m) => m.code === "bad-message"));
+  assert.ok(lines.includes("message failed: not valid JSON"));
+  assert.ok(!lines.join("|").includes("forged"));
+});
+
+test("a player who stops reading is cut off instead of buffered without end", async () => {
+  const loud = defineGame<object, number>({
+    id: "hard", version: "1", mode: "turn", maxPlayers: 2,
+    setup: () => ({}),
+    parseInput: () => 1,
+    applyInput: (_, __, ___, ____, context) => context?.emit("big", "x".repeat(512 * 1024)),
+  });
+  const made = await createGameServer(loud, {
+    id: "x", name: "X", urls: [], port: 0, host: "127.0.0.1", heartbeatMs: 60_000, reconnectMs: 50,
+  });
+  cleanup.push(() => made.close());
+  const talker = raw(made.port);
+  const sleeper = raw(made.port);
+  await Promise.all([talker.open, sleeper.open]);
+  talker.hello();
+  talker.send({ t: "create" });
+  await until(() => talker.received.some((m) => m.t === "joined"));
+  sleeper.hello();
+  sleeper.send({ t: "join", code: talker.received.find((m) => m.t === "joined").code });
+  await until(() => sleeper.received.some((m) => m.t === "joined"));
+  (sleeper.socket as any)._socket.pause();
+  let seq = 0;
+  const flood = setInterval(() => talker.send({ t: "input", seq: ++seq, data: 1 }), 50);
+  try {
+    await until(() => talker.received.findLast((m) => m.t === "players")?.players.length === 1, 8000);
+  } finally {
+    clearInterval(flood);
+  }
+});
+
+test("the master starts with per server keys and an empty shared key", async () => {
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../src/masterMain.ts", import.meta.url))], {
+    env: { ...process.env, GSE_MASTER_KEY: "", GSE_MASTER_KEYS: `scl:${KEY}`, GSE_MASTER_PORT: "0" },
+  });
+  cleanup.push(() => void child.kill());
+  let output = "";
+  child.stdout.on("data", (data) => (output += data));
+  await until(() => output.includes("master listening"), 5000);
+  child.kill();
 });
 
 test("names are cleaned and the codec handles large and non-ASCII values", () => {

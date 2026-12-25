@@ -87,3 +87,25 @@ See [REVIEW.md](REVIEW.md) for the review, fixes and features of 2026-12-24.
 - Network limits are not enforced in `gse dev` (the dev server sets no policy); they are in bundles.
 - Room codes and session tokens live in memory: a server restart ends its matches.
 - No independent security review yet.
+
+## Security fixes (2026-12-24)
+Goal: close the findings of a security review of online play and the supply chain.
+
+| Finding | Change | Files |
+|---|---|---|
+| Room codes guessable by reconnecting | Per address, across sockets: 300 new connections and 20 wrong codes a minute; then joins answer `rate-limited`. Pings (latency probes) still work | `net/src/server.ts` |
+| Compressed IPv6 avoided /64 grouping | Address is canonicalised and expanded before taking 4 hextets | `net/src/master.ts` |
+| Full address table refused heartbeats | The oldest entry is forgotten instead of refusing new addresses; the per address limit still applies before the key, so it does not reveal a right guess | `net/src/master.ts` |
+| Proxy settings undocumented | `GSE_SERVER_TRUST_PROXY`, unpublished plain port and `GSE_MASTER_KEYS` documented; compose passes the keys, and an empty `GSE_MASTER_KEY` counts as unset | READMEs, `deploy/master/compose.yaml`, `masterMain.ts` |
+| No idle timeout after leaving a room | The 30 s timer restarts | `server.ts` |
+| Input quoted in logs | Parse errors are not quoted; other error text is one line, at most 200 characters | `server.ts` |
+| Events and replies ignored backpressure | The socket is terminated above 4 MiB queued | `server.ts` |
+| `--version` without a tag installed main | It fails; no version still installs main when there are no releases | `install.mjs` |
+| Actions on moving tags, unlocked Cargo builds | Actions pinned to commits; release and installer use `cargo build --locked`; `set-version.mjs` updates `Cargo.lock` and the release commits it | `.github/workflows`, `scripts/set-version.mjs` |
+
+Tests: `net/test/hardening.test.ts` and `cli/test/release.test.ts`. The workflows and the compose file were not run.
+
+Limits and pending:
+- The counters live in memory, per server process, in fixed one minute windows. Players behind one public address share them.
+- With more than 10,000 addresses in a minute the oldest are forgotten, so their counts restart.
+- Pinned actions need updating by hand (or with Dependabot, not set up).

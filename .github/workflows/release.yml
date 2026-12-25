@@ -15,8 +15,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - run: npm ci && npm run build && npm test
@@ -32,8 +32,8 @@ jobs:
           - { os: windows-latest, target: x86_64-pc-windows-msvc, asset: gse-host-win32-x64.exe, file: gse-host.exe }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - run: node scripts/set-version.mjs "$VERSION"
@@ -41,11 +41,11 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
       - run: rustup target add ${{ matrix.target }}
-      - run: cargo build --release --target ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }}
         working-directory: host
       - run: cp "host/target/${{ matrix.target }}/release/${{ matrix.file }}" "${{ matrix.asset }}"
         shell: bash
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.asset }}
           path: ${{ matrix.asset }}
@@ -55,11 +55,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: assets
           merge-multiple: true
@@ -80,7 +80,7 @@ jobs:
           '
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package.json package-lock.json packages/*/package.json host/Cargo.toml host/checksums.json samples/*/manifest.gse.json
+          git add package.json package-lock.json packages/*/package.json host/Cargo.toml host/Cargo.lock host/checksums.json samples/*/manifest.gse.json
           git commit -m "Release $VERSION"
           git tag "v$VERSION"
           git push --atomic origin HEAD:main "v$VERSION"

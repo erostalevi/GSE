@@ -6,7 +6,7 @@ import { WebSocketServer, type RawData, type WebSocket } from "ws";
 import { encode } from "./codec.ts";
 import { diff, type Patch } from "./delta.ts";
 import type { GameContext, GameDefinition } from "./game.ts";
-import { rateKey } from "./master.ts";
+import { createCounter, rateKey } from "./master.ts";
 import {
   cleanName, isPrivateHost, PROTOCOL, type ErrorCode, type ServerEntry, type ServerMessage,
 } from "./protocol.ts";
@@ -24,6 +24,12 @@ export interface ServerOptions {
   /** Limits per network address, so one machine cannot fill the server. */
   maxConnectionsPerAddress?: number;
   maxRoomsPerAddress?: number;
+  /** Counted per address across sockets, so reconnecting does not reset them. */
+  connectionsPerMinutePerAddress?: number;
+  /** Joins with a wrong room code, after which that address cannot join for a while. */
+  missedJoinsPerMinutePerAddress?: number;
+  /** A socket that stays outside a room this long is closed. */
+  idleMs?: number;
   /** Behind a reverse proxy, read the player's address from X-Forwarded-For. */
   trustProxy?: boolean;
   /** How long a dropped player keeps their place. */
@@ -58,9 +64,15 @@ interface Room<State> {
 
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const MAX_BUFFERED = 256 * 1024;
+/** This far behind, the connection is not going to catch up. */
+const MAX_BACKLOG = 16 * MAX_BUFFERED;
 const MAX_QUEUE = 8;
 const MAX_CREDIT = 4;
 const MAX_EVENTS = 64;
+
+/** Error text can quote what a player sent: keep it short and on one line. */
+const printable = (problem: unknown) =>
+  String((problem as Error)?.message).replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, " ").slice(0, 200);
 
 export async function createGameServer<State, Input>(
   game: GameDefinition<State, Input>,
@@ -80,6 +92,9 @@ export async function createGameServer<State, Input>(
   const rooms = new Map<string, Room<State>>();
   const sessions = new Map<string, { room: Room<State>; player: Player }>();
   const addresses = new Map<string, number>();
+  const connects = createCounter();
+  const misses = createCounter();
+  const forget = setInterval(() => (connects.clear(), misses.clear()), 60_000);
   const alive = new WeakSet<WebSocket>();
   let closing = false;
 
@@ -89,7 +104,10 @@ export async function createGameServer<State, Input>(
   const sockets = new WebSocketServer({ server: http, maxPayload: 16 * 1024 });
 
   const send = (socket: WebSocket | null, message: ServerMessage) => {
-    if (socket?.readyState === 1) socket.send(JSON.stringify(message));
+    if (socket?.readyState !== 1) return;
+    // Events and replies cannot be skipped like snapshots, so a reader that stopped is cut off.
+    if (socket.bufferedAmount > MAX_BACKLOG) return socket.terminate();
+    socket.send(JSON.stringify(message));
   };
 
   /** Game code must not be able to take the server down. */
@@ -97,7 +115,7 @@ export async function createGameServer<State, Input>(
     try {
       run();
     } catch (problem) {
-      log(`${what} failed: ${(problem as Error).message}`);
+      log(`${what} failed: ${printable(problem)}`);
     }
   };
 
@@ -205,7 +223,11 @@ export async function createGameServer<State, Input>(
     socket.on("error", () => {});
     const address = addressOf(request);
     const count = addresses.get(address) ?? 0;
-    if (sockets.clients.size > (options.maxConnections ?? 200) || count >= (options.maxConnectionsPerAddress ?? 16)) {
+    if (
+      connects.add(address) > (options.connectionsPerMinutePerAddress ?? 300) ||
+      sockets.clients.size > (options.maxConnections ?? 200) ||
+      count >= (options.maxConnectionsPerAddress ?? 16)
+    ) {
       return socket.close(1013);
     }
     addresses.set(address, count + 1);
@@ -219,7 +241,12 @@ export async function createGameServer<State, Input>(
     let refilled = Date.now();
     let strikes = 0;
     // Probes only ping and leave; anything idle without a room is dropped.
-    const idle = setTimeout(() => socket.close(1008), 30_000);
+    let idle: NodeJS.Timeout | undefined;
+    const expectRoom = () => {
+      clearTimeout(idle);
+      idle = setTimeout(() => socket.close(1008), options.idleMs ?? 30_000);
+    };
+    expectRoom();
 
     const error = (code: ErrorCode) => send(socket, { t: "error", code });
     const enter = (next: { room: Room<State>; player: Player }) => {
@@ -260,7 +287,14 @@ export async function createGameServer<State, Input>(
       }
       budget--;
 
-      const message = JSON.parse(String(raw));
+      let message;
+      try {
+        message = JSON.parse(String(raw));
+      } catch {
+        // The parser's error quotes the input, so it is not logged.
+        log("message failed: not valid JSON");
+        return error("bad-message");
+      }
       if (message?.t === "ping" && Number.isFinite(message.n)) {
         return send(socket, { t: "pong", n: message.n, server: options.id });
       }
@@ -291,6 +325,7 @@ export async function createGameServer<State, Input>(
       if (message.t === "leave" && seat) {
         const { room, player } = seat;
         seat = null;
+        expectRoom();
         return removePlayer(room, player);
       }
       if (seat) return error("bad-message");
@@ -301,8 +336,13 @@ export async function createGameServer<State, Input>(
         return room ? enter({ room, player: addPlayer(room, socket, message.name) }) : open(true, message.name);
       }
       if (message.t === "join") {
+        // Refused before looking, so a blocked address learns nothing about which codes exist.
+        if (misses.get(address) >= (options.missedJoinsPerMinutePerAddress ?? 20)) return error("rate-limited");
         const room = rooms.get(String(message.code).toUpperCase().replace(/^.*-/, `${options.id}-`));
-        if (!room) return error("no-such-room");
+        if (!room) {
+          misses.add(address);
+          return error("no-such-room");
+        }
         if (room.players.size >= game.maxPlayers) return error("room-full");
         return enter({ room, player: addPlayer(room, socket, message.name) });
       }
@@ -325,7 +365,7 @@ export async function createGameServer<State, Input>(
         handle(raw);
       } catch (problem) {
         // Never send internal details to clients.
-        log(`message failed: ${(problem as Error).message}`);
+        log(`message failed: ${printable(problem)}`);
         error("bad-message");
       }
     });
@@ -366,7 +406,7 @@ export async function createGameServer<State, Input>(
         game.tick?.(room.state, dt, context(room));
         publish(room);
       } catch (problem) {
-        log(`room ${room.code} failed and was closed: ${(problem as Error).message}`);
+        log(`room ${room.code} failed and was closed: ${printable(problem)}`);
         for (const player of [...room.players.values()]) {
           player.socket?.close(1011);
           removePlayer(room, player);
@@ -422,6 +462,7 @@ export async function createGameServer<State, Input>(
       clearInterval(ticker);
       clearInterval(registration);
       clearInterval(liveness);
+      clearInterval(forget);
       for (const { player } of sessions.values()) clearTimeout(player.expiry);
       sessions.clear();
       for (const socket of sockets.clients) socket.terminate();

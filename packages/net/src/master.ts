@@ -1,7 +1,7 @@
 /** Keeps the list of live game servers. Carries no game traffic. Serve it behind HTTPS. */
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import { isIPv6, type AddressInfo } from "node:net";
 import { isId, parseServerEntry, type ServerEntry } from "./protocol.ts";
 
 export interface MasterOptions {
@@ -13,6 +13,8 @@ export interface MasterOptions {
   ttlMs?: number;
   maxServers?: number;
   requestsPerMinute?: number;
+  /** How many callers are counted at once; the oldest is forgotten first. */
+  maxAddresses?: number;
   /** Behind a reverse proxy every request comes from it, so read the caller from X-Forwarded-For. */
   trustProxy?: boolean;
   /** One key per server id. When set, each server may only register itself. */
@@ -26,8 +28,31 @@ interface Registered extends ServerEntry {
 }
 
 /** IPv6 users own whole ranges, so they are counted by their /64. */
-export const rateKey = (address: string) =>
-  address.includes(":") && !address.startsWith("::ffff:") ? address.split(":").slice(0, 4).join(":") : address;
+export const rateKey = (address: string) => {
+  const bare = address.split("%")[0];
+  if (!isIPv6(bare) || /^::ffff:[\d.]+$/i.test(bare)) return address;
+  // The URL parser writes every spelling of an address the same way; then "::" is filled back in.
+  const [head, tail] = new URL(`http://[${bare}]`).hostname.slice(1, -1).split("::")
+    .map((part) => (part ? part.split(":") : []));
+  const zeros = Array<string>(8 - head.length - (tail?.length ?? 0)).fill("0");
+  return [...head, ...zeros, ...(tail ?? [])].slice(0, 4).join(":");
+};
+
+/** Counts per address until cleared. Bounded, so a flood of addresses cannot grow it without limit. */
+export function createCounter(max = 10_000) {
+  const counts = new Map<string, number>();
+  return {
+    get: (key: string) => counts.get(key) ?? 0,
+    add(key: string) {
+      // Forgetting the oldest, rather than refusing newcomers, keeps a full table from locking anyone out.
+      if (counts.size >= max && !counts.has(key)) counts.delete(counts.keys().next().value!);
+      const count = (counts.get(key) ?? 0) + 1;
+      counts.set(key, count);
+      return count;
+    },
+    clear: () => counts.clear(),
+  };
+}
 
 const digest = (text: string) => createHash("sha256").update(text).digest();
 
@@ -41,7 +66,7 @@ export async function createMaster(options: MasterOptions) {
   const ttl = options.ttlMs ?? 30_000;
   const limit = options.requestsPerMinute ?? 120;
   const servers = new Map<string, Registered>();
-  const hits = new Map<string, number>();
+  const hits = createCounter(options.maxAddresses);
   const reset = setInterval(() => hits.clear(), 60_000);
 
   const expire = () => {
@@ -74,12 +99,8 @@ export async function createMaster(options: MasterOptions) {
       ? String(request.headers["x-forwarded-for"] ?? "").split(",").at(-1)!.trim()
       : "";
     const address = rateKey(forwarded || (request.socket.remoteAddress ?? ""));
-    // A flood of addresses must not grow this without limit.
-    if (hits.size >= 10_000 && !hits.has(address)) return reply(response, 429);
-    const count = (hits.get(address) ?? 0) + 1;
-    hits.set(address, count);
     // Checked before the key, so guessing is throttled too.
-    if (count > limit) return reply(response, 429);
+    if (hits.add(address) > limit) return reply(response, 429);
 
     if (request.method === "GET") {
       expire();

@@ -60,7 +60,7 @@ function writeHost(source, key, data) {
 function buildHost(source) {
   if (spawnSync("cargo --version", { shell: true, stdio: "ignore" }).status !== 0) return false;
   console.log("Compiling the window host (first time only takes a few minutes)...");
-  run("cargo build --release", join(source, "host"));
+  run("cargo build --release --locked", join(source, "host"));
   writeHost(source, platform, readFileSync(join(source, "host", "target", "release", hostFile)));
   rmSync(join(source, "host", "target"), { recursive: true, force: true });
   return true;
@@ -68,6 +68,8 @@ function buildHost(source) {
 
 async function install(wanted) {
   const tags = releaseTags();
+  // Without a tag only main could be built, and it must not be passed off as the version asked for.
+  if (wanted !== undefined && !tags.includes(wanted)) throw new Error(`there is no release ${wanted}; nothing was installed`);
   const version = wanted ?? tags.at(-1) ?? JSON.parse(readFileSync(join(repo, "package.json"), "utf8")).version;
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`not a version: ${version}`);
   const target = join(versions, version);
@@ -175,7 +177,7 @@ function addStudioApp(version) {
 const args = process.argv.slice(2);
 const option = args.indexOf("--version");
 try {
-  const version = await install(option >= 0 ? args[option + 1] : undefined);
+  const version = await install(option >= 0 ? (args[option + 1] ?? "") : undefined);
   const bin = writeLauncher();
   if (!args.includes("--no-path") && !process.env.GSE_NO_PATH) addToPath(bin);
   const newest = readdirSync(versions).filter((v) => /^\d+\.\d+\.\d+$/.test(v)).sort(compare).at(-1);

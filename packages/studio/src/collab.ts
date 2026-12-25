@@ -8,9 +8,16 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { networkInterfaces } from "node:os";
+import { MAX_GIT, userName, type Author, type History } from "./history.ts";
 import { kindOf, MAX_BYTES, StudioError, type Project } from "./project.ts";
 
-const MAX_MESSAGE = Math.ceil(MAX_BYTES * 1.4) + 4096;
+// Base64 inside an encrypted message; a push or clone is the largest thing sent.
+const MAX_MESSAGE = Math.ceil(MAX_GIT * 1.4) + 4096;
+const MAX_FILE_MESSAGE = Math.ceil(MAX_BYTES * 1.4) + 4096;
+/** Refused requests allowed per address and minute. */
+const MAX_REFUSED = 30;
+/** Requests being read at once, before their key is checked. */
+const MAX_READING = 6;
 const WINDOW = 5 * 60_000;
 const MAX_HELD = 100;
 
@@ -30,8 +37,11 @@ export interface Peer extends Presence {
 interface Invite {
   id: string;
   name: string;
+  /** The name their changes are committed under, and their branch. */
+  user: string;
   key: Buffer;
   code: boolean;
+  readOnly: boolean;
   expires: number;
   seen: Map<string, number>;
   last: number;
@@ -41,6 +51,7 @@ interface Invite {
 export interface Held {
   path: string;
   by: string;
+  user: string;
   invite: string;
   content: string;
   /** Of the content, so the host accepts exactly what they read. */
@@ -51,7 +62,9 @@ export interface Held {
 
 /** How the service reads and saves; `write` merges with changes made since `base`. */
 export interface Saver {
-  write(path: string, content: Buffer, base?: string): Promise<void>;
+  write(path: string, content: Buffer, base?: string, author?: Author): Promise<void>;
+  /** Another kind of change, recorded as the author's. */
+  change<T>(author: Author, task: () => Promise<T>): Promise<T>;
   remember(content: string): string;
   recall(hash: string): string | undefined;
   /** Runs a change to project files with no other change in between. */
@@ -91,7 +104,7 @@ const word = (value: unknown, max = 200) => {
 };
 
 /** The host's side. `changed` is told when guests, invites or held changes move. */
-export function createShare(project: Project, saver: Saver, changed: () => void) {
+export function createShare(project: Project, saver: Saver, changed: () => void, history: History | null = null) {
   const invites = new Map<string, Invite>();
   const held = new Map<string, Held>();
   let server: Server | null = null;
@@ -107,13 +120,28 @@ export function createShare(project: Project, saver: Saver, changed: () => void)
   }
 
   const heldFor = (invite: Invite, path: string) => held.get(`${invite.id}:${path}`);
+  const authorOf = (invite: Invite): Author => ({ user: invite.user, name: invite.name });
+  const mayWrite = (invite: Invite) => {
+    if (invite.readOnly) throw new StudioError("the host invited you to look, not to change", 403);
+  };
+
+  /** Clone, fetch and push, with the history Studio keeps on the host. */
+  async function git(invite: Invite, input: Record<string, unknown>) {
+    if (!history) throw new StudioError("the host has no Git history; is Git installed there?", 409);
+    const service = word(input.service);
+    const body = input.body === undefined ? undefined : Buffer.from(word(input.body, MAX_MESSAGE), "base64");
+    if (service === "receive-pack") mayWrite(invite);
+    const answer = await saver.exclusive(() => history.serve(service, invite.user, body, invite.code));
+    if (service === "receive-pack" && body) changed();
+    return { body: answer.toString("base64") };
+  }
 
   async function run(invite: Invite, input: Record<string, unknown>): Promise<unknown> {
     switch (input.op) {
       case "project": {
         const overview = await project.overview();
         for (const change of held.values()) if (change.invite === invite.id && !overview.files.includes(change.path)) overview.files.push(change.path);
-        return { name: project.root.split(/[/\\]/).at(-1), trusted: false, guest: { name: invite.name, code: invite.code }, ...overview };
+        return { name: project.root.split(/[/\\]/).at(-1), trusted: false, guest: { name: invite.name, code: invite.code, readOnly: invite.readOnly, user: invite.user }, ...overview };
       }
       case "read": {
         const path = word(input.path);
@@ -122,9 +150,12 @@ export function createShare(project: Project, saver: Saver, changed: () => void)
         if (kindOf(path) !== "asset") saver.remember(data.toString("utf8"));
         return { data: data.toString("base64") };
       }
+      case "git":
+        return git(invite, input);
       case "write": {
+        mayWrite(invite);
         const path = word(input.path);
-        const content = Buffer.from(word(input.data, MAX_MESSAGE), "base64");
+        const content = Buffer.from(word(input.data, MAX_FILE_MESSAGE), "base64");
         const base = input.base === undefined ? undefined : word(input.base);
         if (kindOf(path) === "code") {
           if (!invite.code) throw new StudioError("the host has not let you change code", 403);
@@ -132,20 +163,21 @@ export function createShare(project: Project, saver: Saver, changed: () => void)
           const source = content.toString("utf8");
           saver.remember(source);
           held.set(`${invite.id}:${path}`, {
-            path, by: invite.name, invite: invite.id, content: source,
+            path, by: invite.name, user: invite.user, invite: invite.id, content: source,
             version: createHash("sha256").update(source).digest("hex"),
             base: heldFor(invite, path)?.base ?? (base === undefined ? undefined : saver.recall(base)),
           });
           changed();
           return { held: true };
         }
-        await saver.write(path, content, base);
+        await saver.write(path, content, base, authorOf(invite));
         return {};
       }
       case "object-code": {
+        mayWrite(invite);
         if (!invite.code) throw new StudioError("the host has not let you change code", 403);
         const target = input.level === undefined ? { type: word(input.type) } : { level: word(input.level), id: word(input.id) };
-        return { path: await saver.exclusive(() => project.addObjectCode(target)) };
+        return { path: await saver.change(authorOf(invite), () => project.addObjectCode(target)) };
       }
       case "poll": {
         const p = (input.presence ?? {}) as Record<string, unknown>;
@@ -163,23 +195,36 @@ export function createShare(project: Project, saver: Saver, changed: () => void)
     }
   }
 
+  const refused = new Map<string, number>();
+  let refusedSince = 0;
+  let reading = 0;
+
   async function listen() {
     if (server) return;
     server = createServer((request, response) => {
       void (async () => {
         const id = String(request.headers["x-gse-invite"] ?? "");
         const invite = alive(invites.get(id));
-        if (request.method !== "POST" || request.url !== "/collab" || !invite) return response.writeHead(403).end();
+        const address = request.socket.remoteAddress ?? "";
+        if (Date.now() - refusedSince > 60_000) refused.clear(), (refusedSince = Date.now());
+        const refuse = () => {
+          refused.set(address, (refused.get(address) ?? 0) + 1);
+          return response.writeHead(403).end();
+        };
+        if ((refused.get(address) ?? 0) >= MAX_REFUSED) return response.writeHead(429).end();
+        if (request.method !== "POST" || request.url !== "/collab" || !invite) return refuse();
         let input: Record<string, unknown>;
         try {
-          input = unseal(invite.key, `req:${id}`, await collect(request));
+          if (reading >= MAX_READING) return response.writeHead(429).end();
+          reading++;
+          input = unseal(invite.key, `req:${id}`, await collect(request).finally(() => reading--));
         } catch {
-          return response.writeHead(403).end();
+          return refuse();
         }
         const rid = String(input.rid);
         const now = Date.now();
         // An old or repeated message is someone replaying what they overheard.
-        if (Math.abs(now - Number(input.at)) > WINDOW || invite.seen.has(rid)) return response.writeHead(403).end();
+        if (Math.abs(now - Number(input.at)) > WINDOW || invite.seen.has(rid)) return refuse();
         for (const [seen, at] of invite.seen) if (now - at > 2 * WINDOW) invite.seen.delete(seen);
         invite.seen.set(rid, now);
         const joined = now - invite.last >= 5000;
@@ -206,13 +251,17 @@ export function createShare(project: Project, saver: Saver, changed: () => void)
   }
 
   return {
-    async invite(name: string, code: boolean, hours: number) {
+    async invite(name: string, code: boolean, hours: number, readOnly = false) {
       if (!name.trim() || name.length > 40) throw new StudioError("give the guest a short name");
       if (!(hours > 0 && hours <= 72)) throw new StudioError("an invite lasts up to 72 hours");
       await listen();
       const id = randomUUID();
       const key = randomBytes(32);
-      invites.set(id, { id, name: name.trim(), key, code, expires: Date.now() + hours * 3_600_000, seen: new Map(), last: 0, presence: {} });
+      // A new guest never takes over a branch an earlier one left behind.
+      const taken = new Set(["host", "outside", ...[...invites.values()].map((i) => i.user), ...((await history?.users()) ?? [])]);
+      let user = userName(name);
+      for (let n = 2; taken.has(user); n++) user = `${userName(name)}-${n}`;
+      invites.set(id, { id, name: name.trim(), user, key, code: code && !readOnly, readOnly, expires: Date.now() + hours * 3_600_000, seen: new Map(), last: 0, presence: {} });
       // Stop listening once the last invite has run out; what was sent stays for review.
       setTimeout(() => {
         if (!invites.delete(id)) return;
@@ -242,7 +291,7 @@ export function createShare(project: Project, saver: Saver, changed: () => void)
         if (current !== null && current !== change.content && change.base === undefined) {
           throw new StudioError(`${path} has changed since; reject this and ask for it again`, 409);
         }
-        await saver.write(path, Buffer.from(change.content), change.base === undefined ? undefined : saver.remember(change.base));
+        await saver.write(path, Buffer.from(change.content), change.base === undefined ? undefined : saver.remember(change.base), { user: change.user, name: change.by });
       }
       // A newer change sent meanwhile stays, now starting from what was just accepted.
       const latest = held.get(key);
@@ -256,7 +305,7 @@ export function createShare(project: Project, saver: Saver, changed: () => void)
         ...change, current: (await project.read(change.path).catch(() => Buffer.from(""))).toString("utf8"),
       })));
       return {
-        invites: [...invites.values()].filter(alive).map((i) => ({ id: i.id, name: i.name, code: i.code, expires: i.expires, online: Date.now() - i.last < 5000 })),
+        invites: [...invites.values()].filter(alive).map((i) => ({ id: i.id, name: i.name, user: i.user, code: i.code, readOnly: i.readOnly, expires: i.expires, online: Date.now() - i.last < 5000 })),
         held: list,
         peers: peers(),
       };
@@ -298,12 +347,14 @@ export async function connect(code: string) {
   let host = ticket.h[0];
 
   async function call<T>(op: string, input: Record<string, unknown> = {}, address = host): Promise<T> {
+    // Moving a whole project takes longer than saving a file.
+    const patience = op === "git" ? 300_000 : 15_000;
     const rid = randomUUID();
     const response = await fetch(`http://${address}:${ticket.p}/collab`, {
       method: "POST",
       headers: { "x-gse-invite": ticket.i },
       body: new Uint8Array(seal(key, `req:${ticket.i}`, { ...input, op, rid, at: Date.now() })),
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(patience),
     });
     if (!response.ok) throw new StudioError("the host refused; the invite may be over, or the clocks differ", 403);
     const answer = unseal(key, `res:${ticket.i}:${rid}`, Buffer.from(await response.arrayBuffer())) as { ok?: T; error?: string; status?: number };

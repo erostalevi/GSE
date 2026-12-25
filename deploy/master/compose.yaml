@@ -1,11 +1,14 @@
 # GSE_MASTER_KEY=<long random secret> MASTER_DOMAIN=master.example.com docker compose up -d
+# Or one key per game server: GSE_MASTER_KEYS="scl:<secret>,mia:<secret>" instead of GSE_MASTER_KEY.
 services:
   master:
     build:
       context: ../..
       dockerfile: deploy/master/Dockerfile
     environment:
-      GSE_MASTER_KEY: ${GSE_MASTER_KEY:?set a long random secret}
+      # At least one is required; the master refuses to start without.
+      GSE_MASTER_KEY: ${GSE_MASTER_KEY:-}
+      GSE_MASTER_KEYS: ${GSE_MASTER_KEYS:-}
       GSE_MASTER_TRUST_PROXY: "1"
     restart: unless-stopped
   # Caddy obtains and renews the HTTPS certificate on its own.

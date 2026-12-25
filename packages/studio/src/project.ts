@@ -86,7 +86,10 @@ export function eventsOf(type: Parameters<typeof builtInEvents>[0], scripts: Scr
   return { listens: [...listens.values()], emits: [...emits.values()] };
 }
 
-export async function openProject(root: string) {
+/** Wraps every change to a project file. */
+export type Around = (path: string, change: () => Promise<void>) => Promise<void>;
+
+export async function openProject(root: string, around: Around = (_, change) => change()) {
   const base = await realpath(root);
 
   /** The full path, refusing anything that leaves the project through a link. */
@@ -114,8 +117,8 @@ export async function openProject(root: string) {
     return readFile(full);
   }
 
-  async function write(path: string, content: Buffer | string): Promise<void> {
-    const full = await locate(path);
+  /** The bytes to store, or an error when the file may not hold this. */
+  function check(path: string, content: Buffer | string): Buffer | string {
     let data = content;
     if (Buffer.byteLength(data) > MAX_BYTES) throw new StudioError(`${path} is too large`, 413);
     if (kindOf(path) === "data") {
@@ -128,6 +131,16 @@ export async function openProject(root: string) {
         throw new StudioError((error as Error).message);
       }
     }
+    return data;
+  }
+
+  async function write(path: string, content: Buffer | string): Promise<void> {
+    const full = await locate(path);
+    const data = check(path, content);
+    await around(path, () => store(full, data));
+  }
+
+  async function store(full: string, data: Buffer | string): Promise<void> {
     await mkdir(dirname(full), { recursive: true });
     // Write beside and rename, so a crash cannot leave half a file. The name cannot be
     // guessed and must be new, so a link planted in a project is never written through.
@@ -141,7 +154,8 @@ export async function openProject(root: string) {
   }
 
   async function remove(path: string): Promise<void> {
-    await rm(await locate(path), { force: true });
+    const full = await locate(path);
+    await around(path, () => rm(full, { force: true }));
   }
 
   async function walk(folder: string, depth = 0): Promise<string[]> {
@@ -265,7 +279,7 @@ export async function openProject(root: string) {
     await write(path, next);
   }
 
-  return { root: base, read, write, remove, files, overview, addObjectCode, tune };
+  return { root: base, check, read, write, remove, files, overview, addObjectCode, tune };
 }
 
 export type Project = Awaited<ReturnType<typeof openProject>>;

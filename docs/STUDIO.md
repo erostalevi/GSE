@@ -38,6 +38,7 @@ flowchart LR
 | `host/src/main.rs` | `--url-env`: the address and its token are passed in the environment |
 | `install.mjs` | "GSE Studio" in `~/Applications` (macOS) or the Start menu (Windows) |
 | `packages/studio/src/{collab,merge}.ts` | Invites, encrypted channel, held script changes, three way merge |
+| `packages/studio/src/history.ts`, `web/history.ts` | Git history, the Git server for guests, the History screen |
 | `packages/runtime/src/maker.ts` | Player built levels |
 | `packages/runtime/src/online.ts` | A Studio project's rules as a `@gse/net` game |
 | `samples/brawler/{shared,server}` | The brawler's files, online rules and game server |
@@ -94,6 +95,44 @@ In Play, an error from a shared handler has "Turn this handler off", which remov
 links from levels, objects and actions; undo restores them. The code editor completes
 `self.`, `level.`, the script functions, decorators and event names.
 
+## History and Git
+
+Studio keeps a Git repository for every project it opens and commits changes under the name
+of whoever made them (`host`, the invite's name, or "outside Studio" for other editors), a
+few seconds after typing pauses. "History" lists the versions, shows a file before and after,
+and puts it back.
+
+- The repository is in `~/.gse/history/<id>`, not in the project. A downloaded project can
+  therefore not bring hooks or settings that make Git run a program, and a project's own
+  `.git` is left alone. You can `git clone` that folder.
+- Only what Studio edits is tracked (game data, `code/`, `assets/`), which is also all a
+  guest can see. `src/`, `.env` and the like are never in it.
+- Guests need no setup: their saves are recorded under their invite's name. Each invite is
+  also a Git account: the guest's own Studio offers `git clone` with a password, and the
+  traffic is carried to the host inside the invite's encrypted channel, so the host opens no
+  extra port. Works while the guest's Studio is open.
+- A guest can push only `guest/<name>`. Nothing changes in the project until the host
+  accepts it on the History screen; it is then merged file by file, refused on a clash.
+- Without Git installed there is no history and no Git access; editing still works.
+
+```mermaid
+flowchart LR
+  g[guest git] --> p[guest Studio, loopback + password] -->|AES-256-GCM| h[host Studio] --> r[(history repo)]
+  r -->|host accepts| f[project files]
+```
+
+A push is refused, and leaves nothing behind, if it holds anything but plain files Studio
+edits, a file over the size limit, two names differing only by capitals, or code from a guest
+without code access.
+
+## Trust
+
+"Trust and play" remembers the content of every file that can run (scripts, sources,
+`package.json`, lock files, links). If one changes outside Studio, for example by
+`git pull`, Play asks again and names the files. Your own edits in Studio and accepted guest
+changes stay trusted. A running game is stopped as soon as such a change is seen; the game's
+own reload can win that race by a moment.
+
 ## Live collaboration
 
 "Invite" creates a code for one guest, lasting up to 72 hours. The guest pastes it in the
@@ -143,11 +182,15 @@ writes without permission and held changes are tested.
 Known gaps:
 
 - Once trusted, a project's code runs with the user's full permissions. There is no sandbox.
-- Trust is per folder and is not asked again when the folder's content changes.
+- Trust does not cover `node_modules`, the root `dist` and `release` folders, or programs
+  without a known extension that a `package.json` script might call.
 - The token is in the window process's environment, readable by processes of the same user.
-- No audit log of changes made through Studio, by the host or a guest.
+- The history is on the host's own disk and can be rewritten there; it is a record for the
+  host, not tamper-proof evidence.
 - An invite code is a bearer secret: whoever has it can join until it expires or is
-  revoked. Send it privately. There is no request rate limit on the collaboration listener.
+  revoked. Send it privately. Refused requests are limited per address; accepted ones are not.
+- Anyone who knows an invite's id (visible on the network) can make the host read a request
+  of up to 90 MB before rejecting it.
 - Guests can read every project file Studio knows about, including all scripts.
 
 ## Review fixes
@@ -172,9 +215,22 @@ Also: a level opens fitted to the window, the online game shows the room and con
 the Studio Play view hides the online buttons. No new risk was accepted. Still open: the
 tests marked "no" or "by hand" above should be added.
 
+## Security review of Git and trust
+
+A second automated review of the new code found these; all are fixed.
+
+| Problem | Fix | Test |
+|---|---|---|
+| Any guest could break History, or leave a push that could not be rejected | pushes are checked on arrival and undone (`history.ts`) | yes |
+| Accepting a capitals-only rename, or an oversized file, deleted the file | refused; deletions come from Git's diff only | yes |
+| Restore lost edits not yet committed | they are committed first | yes |
+| Trust missed nested folders, links, config files and GSE's own libraries | walked and hashed (`studioProjects.ts`) | yes |
+| A running game executed code that arrived from outside | it is stopped (`server.ts`) | no |
+| A guest's text could corrupt the history list; a new guest could take over an old branch; Git might be run from the project folder on Windows; unauthenticated uploads were unbounded in number | `history.ts`, `collab.ts` | no |
+
 ## Tests
 
-- `npm test`: 95 pass (compiler, world, formats, player levels, online rules, Studio service,
+- `npm test`: 112 pass (compiler, world, formats, player levels, online rules, Studio service,
   collaboration, merging and editor logic, project templates, existing suites).
 - `cargo test` in `host/`: 15 pass.
 - `samples/brawler`: 3 tests, type check and build pass.

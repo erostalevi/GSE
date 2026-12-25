@@ -131,7 +131,7 @@ export const fileUrl = (path: string) => `/api/file?path=${encodeURIComponent(pa
 
 export interface Overview {
   /** Set when the files live on someone else's computer. */
-  guest?: { name: string; code: boolean };
+  guest?: { name: string; code: boolean; readOnly: boolean; user: string };
   name: string;
   trusted: boolean;
   files: string[];

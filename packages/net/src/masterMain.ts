@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { createMaster } from "./master.ts";
 
-const key = process.env.GSE_MASTER_KEY;
+// Empty means unset: compose passes both variables even when only one is filled in.
+const key = process.env.GSE_MASTER_KEY || undefined;
 // "scl:<key>,mia:<key>" gives each game server its own key.
 const pairs = (process.env.GSE_MASTER_KEYS ?? "").split(",").filter((p) => p.includes(":"));
 const serverKeys = pairs.length

@@ -1,8 +1,9 @@
 /** Creating, finding and remembering the games Studio edits. */
-import { cp, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, readlink, realpath, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, join, relative, resolve, sep } from "node:path";
 import { gseHome, root, version } from "../adapters/install.ts";
 import { MANIFEST } from "../adapters/project.ts";
 
@@ -29,9 +30,111 @@ async function save(file: string, value: string[]) {
   await writeFile(file, JSON.stringify(value, null, 2));
 }
 
-/** Folders whose code the user agreed to run. */
-export const isTrusted = async (folder: string) => (await list(trustFile)).includes(await realpath(folder));
-export const trust = async (folder: string) => save(trustFile, [...new Set([...(await list(trustFile)), await realpath(folder)])]);
+// What runs when a project is installed or played. Game data and pictures cannot run anything.
+const CODE = /(\.(gse|[cm]?[jt]sx?|html|node|wasm|gypi?|sh|cmd|bat|ps1|py)|(^|\/)(package(-lock)?\.json|pnpm-lock\.yaml|yarn\.lock|tsconfig[^/]*\.json|manifest\.gse\.json|\.npmrc|\.yarnrc(\.yml)?))$/i;
+// Vite writes these beside its config while it starts.
+const TEMPORARY = /\.timestamp-\d+[^/]*\.mjs$/;
+/** Installed or built; only the root's own are left out, except packages, which are huge. */
+const AT_ROOT = new Set(["dist", "release"]);
+
+const digest = (content: Buffer | string) => createHash("sha256").update(content).digest("hex");
+
+/** The content of one code file, as remembered; null when it is not there. */
+async function fingerprint(file: string): Promise<string | null> {
+  const link = await readlink(file).catch(() => null);
+  const content = await readFile(file).catch(() => null);
+  if (link === null) return content && digest(content);
+  return digest(`link:${link}:${content ? digest(content) : ""}`);
+}
+
+async function codeFiles(folder: string, at = folder, found: Record<string, string> = {}, depth = 0): Promise<Record<string, string>> {
+  for (const entry of await readdir(at, { withFileTypes: true }).catch(() => [])) {
+    const full = join(at, entry.name);
+    const path = relative(folder, full).split(sep).join("/");
+    const link = entry.isSymbolicLink();
+    const directory = entry.isDirectory() || (link && !!(await stat(full).catch(() => null))?.isDirectory());
+    if (link) found[path] = (await fingerprint(full)) ?? "";
+    if (directory) {
+      const skipped = entry.name === "node_modules" || entry.name === ".git" || (at === folder && AT_ROOT.has(entry.name));
+      // Linked folders are followed too; the depth limit ends a link that points back up.
+      if (!skipped && depth < 8) await codeFiles(folder, full, found, depth + 1);
+    } else if (!link && CODE.test(path) && !TEMPORARY.test(path)) {
+      found[path] = (await fingerprint(full)) ?? "";
+    }
+  }
+  return found;
+}
+
+type Trusted = Record<string, Record<string, string>>;
+
+async function trusted(): Promise<Trusted> {
+  try {
+    const value = JSON.parse(await readFile(trustFile, "utf8")) as unknown;
+    // The old list of folders did not say what was trusted, so those are asked again.
+    return value && typeof value === "object" && !Array.isArray(value) ? (value as Trusted) : {};
+  } catch {
+    return {};
+  }
+}
+
+let trustQueue: Promise<unknown> = Promise.resolve();
+const changeTrust = (change: (all: Trusted) => void) => {
+  const done = trustQueue.then(async () => {
+    const all = await trusted();
+    change(all);
+    await mkdir(gseHome, { recursive: true });
+    await writeFile(trustFile, JSON.stringify(all, null, 2));
+  });
+  trustQueue = done.catch(() => {});
+  return done;
+};
+
+/** Code files that are new, different or gone since the folder was trusted; null if it never was. */
+export async function changedSinceTrust(folder: string): Promise<string[] | null> {
+  const path = await realpath(folder);
+  const then = (await trusted())[path];
+  if (!then) return null;
+  const now = await codeFiles(path);
+  return [...new Set([...Object.keys(then), ...Object.keys(now)])].filter((file) => then[file] !== now[file]).sort();
+}
+
+/** Folders whose code, as it is now, the user agreed to run. */
+export const isTrusted = async (folder: string) => (await changedSinceTrust(folder))?.length === 0;
+
+export async function trust(folder: string) {
+  const path = await realpath(folder);
+  const now = await codeFiles(path);
+  await changeTrust((all) => (all[path] = now));
+}
+
+/**
+ * Runs a change Studio itself makes, to one file or (ending in `/`) a folder. The user's own
+ * edits stay trusted; something else had already changed does not become trusted by
+ * writing over it.
+ */
+export async function keepTrust(folder: string, target: string, change: () => Promise<void>) {
+  const path = await realpath(folder);
+  const record = (await trusted())[path];
+  const many = target.endsWith("/");
+  const covers = (file: string) => (many ? file.startsWith(target) : file === target);
+  const read = async (): Promise<Record<string, string>> => {
+    if (many) return codeFiles(path, join(path, target));
+    const now = CODE.test(target) ? await fingerprint(join(path, target)) : null;
+    return now === null ? {} : { [target]: now };
+  };
+  const same = (a: Record<string, string>, b: Record<string, string>) =>
+    Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([file, hash]) => b[file] === hash);
+  const before = record && Object.fromEntries(Object.entries(record).filter(([file]) => covers(file)));
+  const clean = !!before && same(before, await read());
+  await change();
+  if (!clean) return;
+  const now = await read();
+  await changeTrust((all) => {
+    if (!all[path]) return;
+    for (const file of Object.keys(all[path])) if (covers(file)) delete all[path][file];
+    Object.assign(all[path], now);
+  });
+}
 
 export async function remember(folder: string) {
   const path = await realpath(folder);

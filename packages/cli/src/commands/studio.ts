@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { startGuest, startLauncher, startStudio, type Game } from "@gse/studio";
@@ -8,7 +9,7 @@ import { gseHome, hostBinary, root, version } from "../adapters/install.ts";
 import { packageManager, syncPackages } from "../adapters/project.ts";
 import { runPm, stopTree, waitForPort } from "../adapters/process.ts";
 import type { HostConfig } from "../core/hostConfig.ts";
-import { checkProject, createProject, isTrusted, projectsHome, recent, remember, TEMPLATES, trust } from "./studioProjects.ts";
+import { changedSinceTrust, checkProject, createProject, isTrusted, keepTrust, projectsHome, recent, remember, TEMPLATES, trust } from "./studioProjects.ts";
 
 const freePort = () =>
   new Promise<number>((resolve, reject) => {
@@ -73,9 +74,17 @@ export async function studio(dir: string | null, window: boolean): Promise<void>
 
   // Installing and serving run the project's code, so this waits until Play.
   async function play(project: string): Promise<Game> {
-    const changed = await syncPackages(project);
     const vite = join(project, "node_modules", "vite", "bin", "vite.js");
-    if (changed.length || !existsSync(vite)) runPm(await packageManager(project), ["install"], project);
+    let install = async () => {
+      const changed = await syncPackages(project);
+      if (changed.length || !existsSync(vite)) runPm(await packageManager(project), ["install"], project);
+    };
+    // Installing writes these; that is our doing, so it must not ask for trust again.
+    for (const file of [".gse/", "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock"]) {
+      const inner = install;
+      install = () => keepTrust(project, file, inner);
+    }
+    await install();
     const port = await freePort();
     const child = spawn(process.execPath, [vite, "--port", String(port), "--strictPort", "--host", "127.0.0.1"], {
       cwd: project,
@@ -101,7 +110,10 @@ export async function studio(dir: string | null, window: boolean): Promise<void>
   const popOut = window ? (url: string, title: string) => void show(url, title, { ...view, width: 1100, height: 760, minWidth: 700, minHeight: 500 }) : undefined;
   const server = "invite" in choice
     ? await startGuest({ ui, invite: choice.invite, openWindow: popOut })
-    : await startStudio({ root: folder!, ui, play, trusted: isTrusted, trust, openWindow: popOut });
+    : await startStudio({ root: folder!, ui, play, trusted: isTrusted, trust, openWindow: popOut,
+        changes: changedSinceTrust, edit: keepTrust,
+        history: join(gseHome, "history", createHash("sha256").update(await realpath(folder!)).digest("hex").slice(0, 16)),
+      });
   if (!window) {
     // The address holds the session token: it is only printed when asked for.
     console.log(`GSE Studio: ${server.url}`);
