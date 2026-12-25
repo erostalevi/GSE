@@ -2,6 +2,8 @@
  * Actions mapped to inputs. Bindings are `KeyboardEvent.code` values ("Space", "KeyW"),
  * "Mouse0".."Mouse2", "Pad0".."Pad16", or "PadLeft"/"PadRight"/"PadUp"/"PadDown" (left stick).
  */
+import { embedded } from "./embed.ts";
+
 export interface InputOptions {
   target?: EventTarget;
   gamepads?: () => (Gamepad | null)[];
@@ -14,7 +16,8 @@ const isTyping = (target: any) =>
   Boolean(target) && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable === true);
 
 export function createInput<A extends string>(bindings: Record<A, readonly string[]>, options: InputOptions = {}) {
-  const target = options.target ?? window;
+  const inPage = options.target ? null : (embedded()?.canvas ?? null);
+  const target = options.target ?? inPage ?? window;
   const gamepads = options.gamepads ?? (() => navigator.getGamepads?.() ?? []);
   const held = new Set<string>();
   const padHeld = new Set<string>();
@@ -44,6 +47,8 @@ export function createInput<A extends string>(bindings: Record<A, readonly strin
     blur: () => held.clear(),
   };
   for (const [name, listener] of Object.entries(listeners)) target.addEventListener(name, listener);
+  // A button let go outside the canvas is still let go.
+  if (inPage) window.addEventListener("mouseup", listeners.mouseup);
 
   const isHeld = (code: string) => held.has(code) || padHeld.has(code);
 
@@ -73,6 +78,7 @@ export function createInput<A extends string>(bindings: Record<A, readonly strin
     endUpdate: () => pressed.clear(),
     dispose() {
       for (const [name, listener] of Object.entries(listeners)) target.removeEventListener(name, listener);
+      if (inPage) window.removeEventListener("mouseup", listeners.mouseup);
     },
   };
 }

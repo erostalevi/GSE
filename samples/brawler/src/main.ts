@@ -1,9 +1,9 @@
 import { createNetClient } from "@gse/net";
-import { nativeConfig, runGame, type Output } from "@gse/runtime";
+import { embedded, nativeConfig, runGame, type Output } from "@gse/runtime";
 import { files } from "../shared/files.ts";
 import { rules } from "../shared/rules.ts";
 
-const query = new URLSearchParams(location.search);
+const query = new URLSearchParams(embedded() ? "" : location.search);
 
 /** `?online` plays a quick match, `?online=create` makes a room, `?online=CODE` joins one. */
 async function online(wanted: string) {
@@ -69,4 +69,4 @@ await runGame({
 });
 
 // Not inside the Studio's Play view, where the page is framed and no servers run.
-if (!remote && window.parent === window) menu();
+if (!remote && !embedded() && window.parent === window) menu();

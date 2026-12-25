@@ -1,3 +1,5 @@
+import { embedded, embedStyle } from "./embed.ts";
+
 export type ScaleMode = "fit" | "integer" | "stretch";
 
 export interface Viewport { x: number; y: number; width: number; height: number; scaleX: number; scaleY: number; }
@@ -37,12 +39,18 @@ export function createScreen(canvas: HTMLCanvasElement, options: ScreenOptions) 
   let resolution = options.resolution ?? 1;
   let viewport = computeViewport(options, options, "fit");
 
+  // In someone else's page the canvas is laid out by that page, not by the window.
+  const inPage = embedded()?.canvas === canvas;
+  if (inPage) embedStyle(canvas, options.width, options.height, !!options.pixelArt);
+
   const resize = () => {
-    viewport = computeViewport(options, { width: innerWidth, height: innerHeight }, options.mode ?? "fit");
+    viewport = inPage
+      ? computeViewport(options, { width: canvas.clientWidth || options.width, height: canvas.clientHeight || options.height }, "fit")
+      : computeViewport(options, { width: innerWidth, height: innerHeight }, options.mode ?? "fit");
     const ratio = (devicePixelRatio || 1) * resolution;
     canvas.width = Math.round(viewport.width * ratio);
     canvas.height = Math.round(viewport.height * ratio);
-    Object.assign(canvas.style, {
+    if (!inPage) Object.assign(canvas.style, {
       position: "absolute",
       left: `${viewport.x}px`,
       top: `${viewport.y}px`,
@@ -54,6 +62,8 @@ export function createScreen(canvas: HTMLCanvasElement, options: ScreenOptions) 
     context.imageSmoothingEnabled = !options.pixelArt;
   };
   addEventListener("resize", resize);
+  const watcher = inPage ? new ResizeObserver(resize) : null;
+  watcher?.observe(canvas);
   resize();
 
   return {
@@ -73,10 +83,13 @@ export function createScreen(canvas: HTMLCanvasElement, options: ScreenOptions) 
       resize();
     },
     /** Window pixels (as in `input.pointer`) to game coordinates. */
-    toGame: (x: number, y: number) => ({
-      x: (x - viewport.x) / viewport.scaleX,
-      y: (y - viewport.y) / viewport.scaleY,
-    }),
-    dispose: () => removeEventListener("resize", resize),
+    toGame: (x: number, y: number) => {
+      const origin = inPage ? canvas.getBoundingClientRect() : { left: 0, top: 0 };
+      return { x: (x - origin.left - viewport.x) / viewport.scaleX, y: (y - origin.top - viewport.y) / viewport.scaleY };
+    },
+    dispose: () => {
+      watcher?.disconnect();
+      removeEventListener("resize", resize);
+    },
   };
 }

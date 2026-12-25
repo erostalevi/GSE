@@ -4,6 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { bundle, type Target } from "./commands/bundle.ts";
+import { bundleWeb } from "./commands/bundleWeb.ts";
 import { dev } from "./commands/dev.ts";
 import { newProject } from "./commands/new.ts";
 import { cliForEngine, gseHome, hostBinary, installVersion, installedVersions, newestAvailable, version } from "./adapters/install.ts";
@@ -15,7 +16,7 @@ const HELP = `gse ${version}
 
   gse new [name]     create a project (--yes, --template, --language, --pm, --pace, ...)
   gse dev            run the game in a window with live reload (--players N)
-  gse bundle         build the app (--target mac|win, repeatable; --arch x64|arm64)
+  gse bundle         build the app (--target mac|win|web, repeatable; --arch x64|arm64)
   gse studio [dir]   edit the game in GSE Studio (--no-window prints the address)
   gse sync           put the project's GSE libraries in place
   gse update         install the newest GSE and move this project to it
@@ -105,8 +106,11 @@ async function main(): Promise<void> {
     case "bundle": {
       if (await delegate(dir)) return;
       const own: Target = process.platform === "win32" ? "win" : "mac";
-      const targets = ((values.target as string[] | undefined) ?? [own]) as Target[];
-      if (!targets.every((t) => t === "mac" || t === "win")) throw new Error("--target must be mac or win");
+      const asked = (values.target as string[] | undefined) ?? [own];
+      if (!asked.every((t) => t === "mac" || t === "win" || t === "web")) throw new Error("--target must be mac, win or web");
+      if (asked.includes("web")) await bundleWeb(dir);
+      const targets = asked.filter((t) => t !== "web") as Target[];
+      if (!targets.length) return;
       const arch = values.arch as string | undefined;
       return bundle(dir, targets, {
         mac: arch ?? (process.platform === "darwin" ? process.arch : "arm64"),

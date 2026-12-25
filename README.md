@@ -146,6 +146,30 @@ Games are not signed with paid certificates.
 - **macOS:** open it once, then System Settings > Privacy & Security > Open Anyway.
 - **Windows:** More info > Run anyway.
 
+## Play it on a web page
+
+```sh
+gse bundle --target web
+```
+
+This writes `release/web/<name>.js`, the whole game in one file, and an example page. On any
+page:
+
+```html
+<canvas id="gse-<name>"></canvas>
+<script src="<name>.js"></script>
+```
+
+- The canvas sets the size: style it with CSS as you like (by default it fills the width and
+  keeps the game's shape). To use another id: `<script src="<name>.js" data-canvas="my-id">`.
+- Keys go to the game only after clicking it, so the page still scrolls and forms still work.
+- Saved progress stays in the browser, separate per game. Sound starts at the first click.
+- Works for games made in GSE Studio and games that draw with `gameCanvas()`. A game whose
+  own `index.html` holds menus or buttons needs to create them itself; the build warns.
+- No window features (files, camera permissions from the manifest, native saves). Online play
+  is not set up for web builds.
+- Anyone can take the files out of the script, so never put secrets in a game.
+
 ## Security notes
 
 - Anyone with a bundled game can extract its files. Never put secrets in a game.

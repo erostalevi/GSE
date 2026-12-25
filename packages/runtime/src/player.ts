@@ -12,6 +12,7 @@ import { createInput } from "./input.ts";
 import { createLoop } from "./loop.ts";
 import { toBits, type Remote } from "./online.ts";
 import { applyPlayerLevel, toPlayerLevel, MAX_OBJECTS } from "./maker.ts";
+import { embedded } from "./embed.ts";
 import { defaultStore } from "./save.ts";
 import { createScreen } from "./screen.ts";
 import { clipFrame, createWorld, LEVEL, TICKS, type Buttons, type Output, type ScriptModule, type WorldObject, type WorldState } from "./world.ts";
@@ -49,7 +50,7 @@ export function byName<T>(files: Record<string, unknown>, folder: string, suffix
 }
 
 export async function runGame(files: GameFiles) {
-  const query = new URLSearchParams(location.search);
+  const query = new URLSearchParams(embedded() ? "" : location.search);
   const errors: string[] = [];
   const fail = (message: string) => {
     if (errors.length < 50 && !errors.includes(message)) errors.push(message);
@@ -98,7 +99,7 @@ export async function runGame(files: GameFiles) {
   audio.setVolume("music", 0.35);
 
   const view = files.view ?? { width: 384, height: 216 };
-  const canvas = files.canvas ?? document.body.appendChild(document.createElement("canvas"));
+  const canvas = files.canvas ?? embedded()?.canvas ?? document.body.appendChild(document.createElement("canvas"));
   const screen = createScreen(canvas, { ...view, pixelArt: true });
   const size = { width: level.width * level.tileSize, height: level.height * level.tileSize };
   const camera = createCamera({ ...view, bounds: { x: 0, y: 0, ...size }, smoothing: 6 });

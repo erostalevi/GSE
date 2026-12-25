@@ -1,4 +1,5 @@
 /** Save files: named slots, a data version with migrations, and delayed autosave. */
+import { embedded } from "./embed.ts";
 import { isNative, storage } from "./native.ts";
 
 export interface SaveStore {
@@ -11,19 +12,21 @@ export interface SaveStore {
 /** The app's data folder in a GSE window; localStorage in a plain browser. */
 export function defaultStore(): SaveStore {
   if (isNative()) return storage;
+  // Several games may share one web site, so each keeps to its own keys.
+  const own = embedded() ? `gse:${embedded()!.name}:` : "";
   return {
     async get(key) {
-      const text = localStorage.getItem(key);
+      const text = localStorage.getItem(own + key);
       return text === null ? null : JSON.parse(text);
     },
     async set(key, value) {
-      localStorage.setItem(key, JSON.stringify(value));
+      localStorage.setItem(own + key, JSON.stringify(value));
     },
     async remove(key) {
-      localStorage.removeItem(key);
+      localStorage.removeItem(own + key);
     },
     async keys() {
-      return Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!);
+      return Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!).filter((k) => k.startsWith(own)).map((k) => k.slice(own.length));
     },
   };
 }

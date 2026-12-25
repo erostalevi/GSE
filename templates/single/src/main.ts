@@ -1,6 +1,6 @@
-import { createInput, createLoop, createScreen, Vector2, clamp } from "@gse/runtime";
+import { createInput, createLoop, createScreen, gameCanvas, Vector2, clamp } from "@gse/runtime";
 
-const screen = createScreen(document.querySelector("canvas")!, { width: 320, height: 320, pixelArt: true });
+const screen = createScreen(gameCanvas(), { width: 320, height: 320, pixelArt: true });
 const input = createInput({
   left: ["ArrowLeft", "KeyA", "PadLeft"],
   right: ["ArrowRight", "KeyD", "PadRight"],

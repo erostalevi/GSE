@@ -109,3 +109,32 @@ Limits and pending:
 - The counters live in memory, per server process, in fixed one minute windows. Players behind one public address share them.
 - With more than 10,000 addresses in a minute the oldest are forgotten, so their counts restart.
 - Pinned actions need updating by hand (or with Dependabot, not set up).
+
+## Web build (`gse bundle --target web`)
+
+**Goal.** One script that runs a game inside a canvas on any page.
+
+**Files.** `runtime/src/embed.ts` (new), `screen.ts`, `input.ts`, `save.ts`, `player.ts`;
+`cli/src/commands/bundleWeb.ts`, `cli/src/core/webBundle.ts`, `cli/src/main.ts`; the brawler
+sample and the single player template.
+
+**How.** Vite builds the project in library mode (assets inlined, one chunk), starting from a
+generated entry that registers the canvas before the game's own `src/main`. The result is
+wrapped in a function, so it is a classic script and top level `await` still works.
+
+```mermaid
+flowchart LR
+  p[project] -->|vite lib build| m[one module] -->|wrap| s[name.js] --> c["canvas#gse-name"]
+```
+
+**Decisions.** The runtime draws in the page's canvas directly (no iframe). The canvas is laid
+out by the page's CSS; defaults have no weight, so any page rule overrides them. Keys are
+heard on the canvas only. Saves are prefixed with the game's name.
+
+**Risks and limits.** The script runs with the host page's rights, like any script. The
+builder (Tab) keeps keyboard focus inside the game while it has it. Two copies of one game on
+a page are not supported.
+
+**Tests.** `cli/test/webBundle.test.ts`; by hand, the brawler on a page with other content:
+drawn in the canvas, moves after a click, page does not scroll. Recommended: a browser test
+of sizing and input, and a try on phones (there are no touch controls).
