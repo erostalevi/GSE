@@ -92,7 +92,7 @@ async function main(): Promise<void> {
   });
   const [command, argument] = positionals;
   const dir = process.cwd();
-  if (values.help || !command) return console.log(HELP);
+  if (values.help || !command || command === "help") return console.log(HELP);
 
   switch (command) {
     case "new":
