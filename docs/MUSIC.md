@@ -18,3 +18,34 @@ and a note is cut at the section's end.
 keys only, samples must be sounds under `assets/`.
 
 **Tests.** `runtime/test/song.test.ts`.
+
+## Playback and script calls (phase M2)
+
+**Objective.** A level or a script plays a song, and switches it musically.
+
+**Use.** Set a level's `music` to `fx/theme.music.json`, or from a script:
+`level.music.play("theme")`, `.intensity("full", { at: "bar", fade: 1 })`,
+`.section("outro", { at: "loop" })`, `.stop()`. `at` is `now`, `beat`, `bar` (default) or
+`loop` (the section's end). Hand written games use `createMusic(audio, songs)`.
+
+**Flow.** Scripts write what should play into the world state; the player follows it every
+frame, so rewind, restart and online players joining late hear the right thing.
+
+```mermaid
+flowchart LR
+  script[level.music.*] --> state[world.state.music] --> player --> music[music.ts] --> limiter --> volume[music volume] --> out
+```
+
+**Files.** `runtime/src/{music,world,player,audio}.ts`, `studio/web/complete.ts`.
+
+**Behaviour.** A level with a song keeps it going into the next level that names the same
+one; a level with a sound file or nothing ends it. At most 32 voices, the oldest released
+first. The mix is turned down to 0.4 before a limiter. Pausing with the debug pause silences
+the music and resuming carries on; a game's own `level.pause` does not.
+
+**Risks.** Timing drift, hidden windows and the two system webviews are untested. Nobody has
+listened to it. `section` only jumps to sections that are in the progression. Studio's
+level screen cannot pick a song from its menu yet.
+
+**Tests.** `music.test.ts` (fake audio context), `music-world.test.ts`. All six waves were
+rendered with the browser's offline audio, without playing.

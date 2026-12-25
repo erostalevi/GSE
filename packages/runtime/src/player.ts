@@ -4,6 +4,8 @@
  * `runGame`.
  */
 import { createAudio } from "./audio.ts";
+import { createMusic, sampleKey } from "./music.ts";
+import { parseSong } from "./song.ts";
 import { createCamera } from "./camera.ts";
 import { exportFile, importFile } from "./files.ts";
 import { actionsOf, DEFAULT_INPUT, frameSize, tagColor, parseEffects, parseInput, parseLevel, parseObjectType, parseRows, parseSheet, type Level, type Sheet } from "./formats.ts";
@@ -89,6 +91,7 @@ export async function runGame(files: GameFiles) {
   const actions = actionsOf(inputMap);
   const sheets = byName(files.json, "sheets", "sheet", parseSheet);
   const effectFiles = byName(files.json, "fx", "fx", parseEffects);
+  const songs = byName(files.json, "fx", "music", parseSong);
   const fx = { sounds: Object.assign({}, ...Object.values(effectFiles).map((f) => f.sounds)), effects: Object.assign({}, ...Object.values(effectFiles).map((f) => f.effects)) } as ReturnType<typeof parseEffects>;
 
   const store = defaultStore();
@@ -152,8 +155,9 @@ export async function runGame(files: GameFiles) {
   );
 
   const audio = createAudio();
+  const music = createMusic(audio, songs);
   await Promise.all(
-    [...Object.entries(fx.sounds).map(([name, s]) => [name, s.file] as const), ...[...new Set(Object.values(levels).flatMap((l) => (l.music ? [l.music] : [])))].map((file) => [`music:${file}`, file] as const)].map(
+    [...Object.entries(fx.sounds).map(([name, s]) => [name, s.file] as const), ...[...new Set(Object.values(levels).flatMap((l) => (l.music && !l.music.endsWith(".music.json") ? [l.music] : [])))].map((file) => [`music:${file}`, file] as const), ...[...new Set(Object.values(songs).flatMap((song) => Object.values(song.instruments).flatMap((i) => (i.sample ? [i.sample] : []))))].map((file) => [sampleKey(file), file] as const)].map(
       ([name, file]) => (urls[file] ? audio.load({ [name]: urls[file] }).catch((e: Error) => fail(e.message)) : fail(`there is no file ${file}`)),
     ),
   );
@@ -184,7 +188,7 @@ export async function runGame(files: GameFiles) {
     }
   }
   let board = boards[levelName];
-  const make = () => createWorld({ levels: boards, start: levelName, types, sheets, scripts, players: files.players, seed: 1 + Math.floor(Math.random() * 1e6), saved, checkpoint, slot, volume, onError: fail });
+  const make = () => createWorld({ levels: boards, start: levelName, types, sheets, scripts, players: files.players, seed: 1 + Math.floor(Math.random() * 1e6), saved, checkpoint, slot, volume, songs, onError: fail });
   let world = make();
 
   // Put a match back after a code change reloaded the page.
@@ -302,6 +306,7 @@ export async function runGame(files: GameFiles) {
 
   /** Draws and sounds like the level the world is in now. */
   function follows() {
+    sound();
     if (world.state.level === shown || !boards[world.state.level]) {
       if (world.state.tileStamp !== stamp) drawLayers();
       return;
@@ -321,7 +326,12 @@ export async function runGame(files: GameFiles) {
     playMusic();
   }
 
-  const playMusic = () => audio.music(level.music && audio.has(`music:${level.music}`) ? `music:${level.music}` : null);
+  /** A song in the world's state wins over the level's sound file. */
+  const playMusic = () => audio.music(!world.state.music && level.music && audio.has(`music:${level.music}`) ? `music:${level.music}` : null);
+  function sound() {
+    music.follow(world.state.music);
+    playMusic();
+  }
 
   function advance() {
     // Moving on after rewinding replaces what came after.
@@ -530,6 +540,7 @@ export async function runGame(files: GameFiles) {
     if (key("forward")) seek(cursor + (input.isDown("gse:fast") ? TICKS : 1));
     if (key("step") && paused) advance();
     if (!paused) advance();
+    music.hold(paused);
     particles.update(paused ? 0 : dt);
     camera.update(dt);
     frame(dt);
@@ -745,6 +756,6 @@ export async function runGame(files: GameFiles) {
     restart,
     seek,
     set paused(value: boolean) { paused = value; },
-    stop: () => loop.stop(),
+    stop: () => (music.dispose(), loop.stop()),
   };
 }

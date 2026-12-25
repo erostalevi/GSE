@@ -110,6 +110,9 @@ export function createAudio(options: AudioOptions = {}) {
       buffers.set(key, made);
     },
     has: (key: string) => buffers.has(key),
+    /** For code that builds its own voices, such as songs. */
+    buffer: (key: string) => buffers.get(key),
+    bus: (group: Group): AudioNode => groups[group],
     play,
     /** Loops a track, crossfading from the current one. Calling it again with the same key does nothing. */
     music(key: string | null, fadeSeconds = 0.8) {

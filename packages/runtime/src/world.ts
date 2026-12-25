@@ -4,6 +4,8 @@
  * fixed steps, keeps everything in one plain `state`, and never touches the DOM, so it can
  * be paused, rewound, replayed and tested.
  */
+import type { MusicAt, MusicOptions, MusicState } from "./music.ts";
+import type { Song } from "./song.ts";
 import { SLOT_NAME } from "./progress.ts";
 import { parseRows, type BoxTuple, type Level, type ObjectType, type PlacedObject, type Sheet } from "./formats.ts";
 import { createTilemap, moveAndCollide, type TileKind } from "./tilemap.ts";
@@ -123,6 +125,8 @@ export interface WorldState {
   paused: boolean;
   /** The player's own choices, from 0 to 1; stored per device, outside save slots. */
   volume: { music: number; effects: number };
+  /** The song that should be playing; null leaves music to the level's sound file. */
+  music: MusicState | null;
   /** Set by `level.end()`: the players may start again. */
   ended: boolean;
   hud: Record<string, HudText>;
@@ -162,10 +166,17 @@ export interface WorldOptions {
   /** The save slot in use. */
   slot?: string;
   volume?: WorldState["volume"];
+  /** Songs a script may play, by name. */
+  songs?: Record<string, Song>;
   onError?: (message: string) => void;
 }
 
 const MAX_CHANGED = 5000;
+
+const timing = (settings?: MusicOptions) => ({
+  at: (["now", "beat", "bar", "loop"].includes(settings?.at as string) ? settings!.at : "bar") as MusicAt,
+  fade: Number.isFinite(settings?.fade) ? Math.max(0, Math.min(10, settings!.fade!)) : 0.5,
+});
 
 const hashOf = (value: string) => {
   let hash = 2166136261;
@@ -225,6 +236,13 @@ export function createWorld(options: WorldOptions) {
   let level = levels[first];
   // The level's own script runs on a hidden object.
   const types: Record<string, ObjectType> = { ...options.types, [LEVEL]: { format: 1, w: 1, h: 1, body: "none", props: {} } };
+  const songs = options.songs ?? {};
+  /** A level whose `music` is a song starts it, or lets it carry on; a sound file ends it. */
+  const songFor = (file: string | undefined, previous: MusicState | null): MusicState | null => {
+    const name = /^fx\/(.+)\.music\.json$/.exec(file ?? "")?.[1];
+    if (!name || !Object.hasOwn(songs, name)) return null;
+    return previous?.song === name ? previous : { song: name, section: null, intensity: null, jumps: 0, at: "bar", fade: 1 };
+  };
   const report = options.onError ?? ((message: string) => console.error(message));
   const reported = new Set<string>();
   const complain = (message: string) => {
@@ -276,7 +294,7 @@ export function createWorld(options: WorldOptions) {
   const kind = (tile: number): TileKind => (tile === 1 ? "solid" : tile === 2 ? "oneway" : "empty");
 
   let state: WorldState = {
-    level: first, checkpoint: options.checkpoint ?? null, tiles: freshTiles(level), tileStamp: "", tick: 0, seed: (options.seed ?? 1) % 2147483647 || 1, nextId: 1, freeze: 0, paused: false, volume: { music: 1, effects: 1, ...options.volume }, ended: false, hud: {}, started: false,
+    level: first, checkpoint: options.checkpoint ?? null, tiles: freshTiles(level), tileStamp: "", tick: 0, seed: (options.seed ?? 1) % 2147483647 || 1, nextId: 1, freeze: 0, paused: false, volume: { music: 1, effects: 1, ...options.volume }, music: songFor(level.music, null), ended: false, hud: {}, started: false,
     objects: [], shared: structuredClone(options.saved ?? {}), timers: [], previous: {},
   };
   stale = true;
@@ -448,6 +466,24 @@ export function createWorld(options: WorldOptions) {
         if (!base || at < 0) return 0;
         const changed = Object.hasOwn(state.tiles.changed, name) ? state.tiles.changed[name] : undefined;
         return changed?.[at] ?? base[at];
+      },
+      /** Songs: `level.music.play("theme")`. They switch on the next bar unless told otherwise. */
+      music: {
+        play: (song: string, settings?: MusicOptions) => {
+          if (!Object.hasOwn(songs, song)) return void complain(`${script}: there is no song called "${song}"`);
+          if (state.music?.song !== song) state.music = { song, section: null, intensity: null, jumps: 0, ...timing(settings) };
+        },
+        intensity: (name: string, settings?: MusicOptions) => {
+          const playing = state.music?.song;
+          if (!playing || !songs[playing].intensity.some((i) => i.name === name || i.id === name)) return void complain(`${script}: there is no intensity called "${name}"`);
+          state.music = { ...state.music!, intensity: name, ...timing(settings) };
+        },
+        section: (name: string, settings?: MusicOptions) => {
+          const song = state.music?.song ? songs[state.music.song] : undefined;
+          if (!song?.progression.some((id) => id === name || song.sections[id].name === name)) return void complain(`${script}: the song has no section "${name}"`);
+          state.music = { ...state.music!, section: name, jumps: state.music!.jumps + 1, ...timing(settings) };
+        },
+        stop: (settings?: MusicOptions) => void (state.music = { song: null, section: null, intensity: null, jumps: 0, ...timing(settings) }),
       },
       /** Reads a volume, or sets it: `level.volume("music", 0.5)`. */
       volume: (group: "music" | "effects", value?: number) => {
@@ -703,6 +739,7 @@ export function createWorld(options: WorldOptions) {
     level = levels[to.level];
     state.level = to.level;
     state.tiles = freshTiles(level);
+    state.music = songFor(level.music, state.music);
     stale = true;
     state.objects = players;
     state.timers = [];

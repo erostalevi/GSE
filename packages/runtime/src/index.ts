@@ -22,3 +22,4 @@ export * from "./player.ts";
 export * from "./maker.ts";
 export * from "./online.ts";
 export * from "./song.ts";
+export * from "./music.ts";
