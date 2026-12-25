@@ -1,4 +1,5 @@
 /** Talking to the service, the open project with undo, and small page helpers. */
+import { parseArt, rasterise } from "@gse/runtime/pixels";
 import { stringify } from "@gse/runtime/formats";
 
 // ---- page helpers ----
@@ -146,6 +147,9 @@ interface Change {
   after: string | null;
 }
 
+/** The project on screen, for pictures that are drawn from its files. */
+let opened: { text(path: string): string | undefined } | undefined;
+
 export function createProject(onChange: () => void) {
   let overview: Overview;
   const text = new Map<string, string>();
@@ -221,7 +225,7 @@ export function createProject(onChange: () => void) {
     void put(change.path, change[target]);
   }
 
-  return {
+  const project = {
     load,
     get overview() { return overview; },
     text: (path: string) => text.get(path),
@@ -259,9 +263,35 @@ export function createProject(onChange: () => void) {
     get canRedo() { return undone.length > 0; },
     saving: () => writing,
   };
+  return (opened = project);
 }
 
 export type Project = ReturnType<typeof createProject>;
+
+const drawings = new Map<string, { source: string; canvas: HTMLCanvasElement }>();
+/** What a sheet's image path shows: a PNG, or a pixel drawing rasterised again when it changes. */
+export function picture(path: string, ready: () => void): HTMLImageElement | HTMLCanvasElement | undefined {
+  if (!path.endsWith(".art.json")) {
+    const found = image(path, ready);
+    return found.complete && found.naturalWidth ? found : undefined;
+  }
+  const source = opened?.text(path);
+  if (source === undefined) return undefined;
+  let found = drawings.get(path);
+  if (found?.source !== source) {
+    try {
+      const { width, height, data } = rasterise(parseArt(JSON.parse(source), path));
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      canvas.getContext("2d")!.putImageData(new ImageData(data, width, height), 0, 0);
+      drawings.set(path, (found = { source, canvas }));
+    } catch {
+      return undefined; // Problems says what is wrong with it.
+    }
+  }
+  return found.canvas;
+}
 
 const images = new Map<string, HTMLImageElement>();
 /** A project image, loading on first use; `ready` is called when it arrives. */

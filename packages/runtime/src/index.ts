@@ -16,6 +16,7 @@ export * from "./save.ts";
 export * from "./sprites.ts";
 export * from "./tilemap.ts";
 export * from "./formats.ts";
+export * from "./pixels.ts";
 export * from "./world.ts";
 export * from "./player.ts";
 export * from "./maker.ts";

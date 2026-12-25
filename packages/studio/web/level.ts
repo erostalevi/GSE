@@ -1,7 +1,7 @@
 /** The level editor: layers, objects, the canvas and the inspector. */
-import type { Level, ObjectType, PlacedObject, Sheet } from "@gse/runtime/formats";
+import { frameSize, type Level, type ObjectType, type PlacedObject, type Sheet } from "@gse/runtime/formats";
 import { currentLevel, editLevel, levelPath, openScript, selectedObject, sheetOf, typeOf, typePath, type App, type View } from "./app.ts";
-import { api, askName, choose, field, h, image, item, menu, plus, section, toast } from "./core.ts";
+import { api, askName, choose, field, h, image, item, menu, picture as sheetPicture, plus, section, toast } from "./core.ts";
 import { eventsPanel } from "./events.ts";
 import { setCursor, status as collab } from "./invite.ts";
 import { duplicateObject, fill, newLevel, paint, paintLine, paintRect, placeObject, readLayer, writeLayer, type Cell } from "./model.ts";
@@ -73,8 +73,12 @@ function picture(type: ObjectType | undefined): { sheet: Sheet; frame: Sheet["fr
 }
 
 export function drawFrame(context: CanvasRenderingContext2D, sheet: Sheet, frame: Sheet["frames"][number], x: number, y: number, ready: () => void) {
-  const source = image(sheet.images[frame.i], ready);
-  if (source.complete && source.naturalWidth) context.drawImage(source, frame.x, frame.y, frame.w, frame.h, x, y, frame.w, frame.h);
+  const source = sheetPicture(sheet.images[frame.i], ready);
+  if (!source) return;
+  const smoothing = context.imageSmoothingEnabled;
+  if (sheet.smooth) context.imageSmoothingEnabled = true;
+  context.drawImage(source, frame.x, frame.y, frame.w, frame.h, x, y, ...frameSize(sheet, frame));
+  context.imageSmoothingEnabled = smoothing;
 }
 
 /** A small picture of an object type, for lists. */
@@ -83,8 +87,7 @@ export function thumbnail(target: App, typeName: string): HTMLCanvasElement {
   const node = h("canvas", { width: 32, height: 32 });
   const found = picture(typeOf(app, typeName));
   if (!found) return node;
-  node.width = found.frame.w;
-  node.height = found.frame.h;
+  [node.width, node.height] = frameSize(found.sheet, found.frame);
   const paintIt = () => drawFrame(node.getContext("2d")!, found.sheet, found.frame, 0, 0, paintIt);
   paintIt();
   return node;
@@ -162,7 +165,7 @@ function draw() {
     const found = picture(typeOf(app, object.type));
     if (found) {
       const { sheet, frame } = found;
-      drawFrame(context, sheet, frame, Math.round(at.x + at.w / 2 - frame.w * sheet.anchor[0]), Math.round(at.y + at.h - frame.h * sheet.anchor[1]), draw);
+      drawFrame(context, sheet, frame, Math.round(at.x + at.w / 2 - frameSize(sheet, frame)[0] * sheet.anchor[0]), Math.round(at.y + at.h - frameSize(sheet, frame)[1] * sheet.anchor[1]), draw);
     } else {
       context.fillStyle = typeOf(app, object.type) ? "#8d99ae" : "#ff7a70";
       context.fillRect(at.x, at.y, at.w, at.h);
@@ -399,8 +402,8 @@ function paletteSection(level: Level) {
   const sheetNames = app.project.list("sheets", ".sheet.json");
   const tilesCanvas = h("canvas", { class: "tiles" });
   if (sheet) {
-    const source = image(sheet.images[0], () => app.render());
-    if (source.naturalWidth) {
+    const source = sheetPicture(sheet.images[0], () => app.render());
+    if (source) {
       tilesCanvas.width = source.width;
       tilesCanvas.height = source.height;
       const context = tilesCanvas.getContext("2d")!;

@@ -6,9 +6,10 @@
 import { createAudio } from "./audio.ts";
 import { createCamera } from "./camera.ts";
 import { exportFile, importFile } from "./files.ts";
-import { actionsOf, DEFAULT_INPUT, tagColor, parseEffects, parseInput, parseLevel, parseObjectType, parseRows, parseSheet, type Level, type Sheet } from "./formats.ts";
+import { actionsOf, DEFAULT_INPUT, frameSize, tagColor, parseEffects, parseInput, parseLevel, parseObjectType, parseRows, parseSheet, type Level, type Sheet } from "./formats.ts";
 import { createEffects } from "./fx.ts";
 import { createInput } from "./input.ts";
+import { parseArt, rasterise, type ArtSource } from "./pixels.ts";
 import { createProgress, SLOT_NAME, type Progress } from "./progress.ts";
 import { createLoop } from "./loop.ts";
 import { toBits, type Remote } from "./online.ts";
@@ -63,6 +64,16 @@ export function byName<T>(files: Record<string, unknown>, folder: string, suffix
   return out;
 }
 
+/** A pixel drawing as a picture. */
+function artCanvas(art: ArtSource): HTMLCanvasElement {
+  const { width, height, data } = rasterise(art);
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  canvas.getContext("2d")!.putImageData(new ImageData(data, width, height), 0, 0);
+  return canvas;
+}
+
 export async function runGame(files: GameFiles) {
   const debug = files.debug ?? !!files.hot;
   const query = new URLSearchParams(embedded() ? "" : location.search);
@@ -114,12 +125,23 @@ export async function runGame(files: GameFiles) {
   const urls: Record<string, string> = {};
   for (const [path, url] of Object.entries(files.assets)) urls[path.replace(/^(\.\.?\/)+/, "")] = url;
 
-  const images = new Map<string, HTMLImageElement>();
+  const images = new Map<string, HTMLImageElement | HTMLCanvasElement>();
+  const drawings = byName(files.json, "art", "art", (value) => value);
   const wanted = new Set([...Object.values(sheets).flatMap((s) => s.images), ...Object.values(levels).flatMap((l) => l.backgrounds.map((b) => b.image))]);
   await Promise.all(
     [...wanted].map(
       (path) =>
         new Promise<void>((resolve) => {
+          const name = /^art\/(.+)\.art\.json$/.exec(path)?.[1];
+          if (name !== undefined) {
+            try {
+              if (!(name in drawings)) throw new Error(`there is no file ${path}; is "art" in the files the game loads?`);
+              images.set(path, artCanvas(parseArt(drawings[name], path)));
+            } catch (error) {
+              fail((error as Error).message);
+            }
+            return resolve();
+          }
           const image = new Image();
           image.onload = () => (images.set(path, image), resolve());
           image.onerror = () => (fail(`cannot load the image ${path}`), resolve());
@@ -546,7 +568,9 @@ export async function runGame(files: GameFiles) {
     context.save();
     context.translate(Math.round(x), Math.round(y));
     if (flip) context.scale(-1, 1);
-    context.drawImage(image, frame.x, frame.y, frame.w, frame.h, -Math.round(frame.w * sheet.anchor[0]), -Math.round(frame.h * sheet.anchor[1]), frame.w, frame.h);
+    const [w, h] = frameSize(sheet, frame);
+    if (sheet.smooth) context.imageSmoothingEnabled = true;
+    context.drawImage(image, frame.x, frame.y, frame.w, frame.h, -Math.round(w * sheet.anchor[0]), -Math.round(h * sheet.anchor[1]), w, h);
     context.restore();
   }
 
@@ -615,7 +639,7 @@ export async function runGame(files: GameFiles) {
         const sheet = sheets[item.sheet];
         const frame = sheet?.frames[clipFrame(sheet, item.clip ?? "idle", world.state.tick)];
         const image = frame && images.get(sheet.images[frame.i]);
-        if (frame && image) context.drawImage(image, frame.x, frame.y, frame.w, frame.h, item.x ?? 0, item.y ?? 0, frame.w, frame.h);
+        if (frame && image) context.drawImage(image, frame.x, frame.y, frame.w, frame.h, item.x ?? 0, item.y ?? 0, ...frameSize(sheet, frame));
         else fail(`there is no sheet called ${item.sheet} to show`);
       }
       if (!item.text) continue;

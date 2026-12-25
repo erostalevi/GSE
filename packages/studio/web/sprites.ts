@@ -1,5 +1,5 @@
 /** Sheets and animations: frames, timing, anchor, named boxes and image import. */
-import { gridSheet, looseSheet, tagColor, xmlSheet, type BoxTuple, type Sheet } from "@gse/runtime/formats";
+import { frameSize, gridSheet, looseSheet, tagColor, xmlSheet, type BoxTuple, type Sheet } from "@gse/runtime/formats";
 import { sheetOf, sheetPath, type App, type View } from "./app.ts";
 import { ask, askName, choose, field, h, image, item, plus, section, toast } from "./core.ts";
 import { drawFrame } from "./level.ts";
@@ -39,21 +39,23 @@ function draw() {
   const frame = data.frames[frameIndex()];
   if (!frame) return;
   const [ox, oy] = origin();
-  const ax = Math.round(frame.w * data.anchor[0]);
-  const ay = Math.round(frame.h * data.anchor[1]);
+  const [width, height] = frameSize(data, frame);
+  const ax = Math.round(width * data.anchor[0]);
+  const ay = Math.round(height * data.anchor[1]);
   context.translate(ox, oy);
   context.scale(SCALE, SCALE);
   const frames = clip()?.frames ?? [];
   if (onion && frames.length > 1) {
     const before = data.frames[frames[(position + frames.length - 1) % frames.length]];
     context.globalAlpha = 0.3;
-    drawFrame(context, data, before, -Math.round(before.w * data.anchor[0]), -Math.round(before.h * data.anchor[1]), draw);
+    const [w, h] = frameSize(data, before);
+    drawFrame(context, data, before, -Math.round(w * data.anchor[0]), -Math.round(h * data.anchor[1]), draw);
     context.globalAlpha = 1;
   }
   drawFrame(context, data, frame, -ax, -ay, draw);
   context.lineWidth = 1 / SCALE;
   context.strokeStyle = "#2c2c3b";
-  context.strokeRect(-ax, -ay, frame.w, frame.h);
+  context.strokeRect(-ax, -ay, width, height);
   const box = (name: string, [x, y, w, h]: BoxTuple) => {
     context.strokeStyle = context.fillStyle = tagColor(name);
     context.globalAlpha = name === tag ? 0.3 : 0.12;
@@ -84,8 +86,8 @@ canvas.addEventListener("pointerdown", (event) => {
     const frame = data.frames[frameIndex()];
     const [x, y] = local(event);
     return edit((s) => (s.anchor = [
-      Math.round((data.anchor[0] + x / frame.w) * 100) / 100,
-      Math.round((data.anchor[1] + y / frame.h) * 100) / 100,
+      Math.round((data.anchor[0] + x / frameSize(data, frame)[0]) * 100) / 100,
+      Math.round((data.anchor[1] + y / frameSize(data, frame)[1]) * 100) / 100,
     ]));
   }
   canvas.setPointerCapture(event.pointerId);
@@ -195,7 +197,8 @@ function strip(data: Sheet) {
   const shownFrames = current ? current.frames : data.frames.map((_, i) => i);
   const buttons = shownFrames.map((index, n) => {
     const frame = data.frames[index];
-    const small = h("canvas", { width: frame.w, height: frame.h });
+    const [width, height] = frameSize(data, frame);
+    const small = h("canvas", { width, height });
     const paint = () => drawFrame(small.getContext("2d")!, data, frame, 0, 0, paint);
     paint();
     return h("button", { "aria-pressed": String(n === position), draggable: "true",

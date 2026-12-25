@@ -423,3 +423,35 @@ With two or more players in the input map, player n reads pad n, in the browser'
 (empty slots are skipped, so unplugging one moves the later ones up). With one player, and
 online, any pad works. The default second player now has pad bindings. **Risk.** Not tried
 with real pads. **Tests.** `runtime.test.ts`.
+
+## Pixel drawings (sprite creator, step S1)
+
+**Objective.** Art kept as text in the project, which games and Studio draw without a PNG.
+It is the first step of [SPRITE_CREATOR_SPEC.md](SPRITE_CREATOR_SPEC.md). There is no screen
+for drawing yet: the file is written by hand.
+
+**Format.** `art/<name>.art.json`: `kind: "pixels"`, size up to 256, a palette of
+`#rrggbb[aa]` colours, up to 16 layers and 256 frames, each cell a palette name in a comma
+separated row. A sheet names the file in `images`. Frame `n` sits at
+`((n % 16) * width, floor(n / 16) * height)`, so adding a frame moves nothing.
+New sheet fields: `scale` (art pixels per game unit, 0.05 to 64) and `smooth`.
+
+```
+art/flag.art.json -> parseArt -> rasterise -> canvas <- sheets/flag.sheet.json (frames, clips)
+```
+
+**Files.** `runtime/src/pixels.ts` (new), `formats.ts`, `player.ts`, `studio/src/project.ts`,
+`studio/web/{core,level,sprites,app}.ts`, the `art` folder in each game's `shared/files.ts`,
+and a flag in `samples/rooms`.
+
+**Decisions.** Limits are checked before rows are split. Unknown cell names are refused.
+Studio now picks a parser by folder and ending, reports a sheet whose picture is missing,
+and defaults a sheet's `anchor` and `clips` like games do (a hand written sheet without
+them crashed the sprite screen).
+
+**Risks.** A game made before this needs `art` added to the JSON pattern in
+`shared/files.ts`; the game says so when a drawing does not load. `raster` drawings are
+refused until step S4. `scale` other than 1 is unit tested for sizes only, not looked at.
+
+**Tests.** `pixels.test.ts`, `studio.test.ts`. Checked in a browser: the flag animates in the
+game and shows in Studio's level and sprite screens.

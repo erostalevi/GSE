@@ -96,3 +96,15 @@ test("the service needs the token, its own origin and its own host name", async 
     await studio.close();
   }
 });
+
+test("drawings are checked, listed, and a sheet naming a missing one is a problem", async () => {
+  const project = await openProject(await copy());
+  const drawing = { format: 1, kind: "pixels", width: 1, height: 1, palette: { a: "#ffffff" }, layers: { l: { name: "l" } }, layerOrder: ["l"], frames: { f: { cels: {} } }, frameOrder: ["f"] };
+  await assert.rejects(project.write("art/dot.art.json", JSON.stringify({ ...drawing, width: 9999 })), /width/);
+  await project.write("sheets/dot.sheet.json", JSON.stringify({ format: 1, images: ["art/dot.art.json"], frames: [{ i: 0, x: 0, y: 0, w: 1, h: 1 }], clips: {} }));
+  assert.ok((await project.overview()).problems.some((p) => p.message === "art/dot.art.json is missing"));
+  await project.write("art/dot.art.json", JSON.stringify(drawing));
+  const { problems, files } = await project.overview();
+  assert.deepEqual(problems, []);
+  assert.ok(files.includes("art/dot.art.json"));
+});

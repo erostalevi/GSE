@@ -38,7 +38,11 @@ export const sheetPath = (name: string) => `sheets/${name}.sheet.json`;
 export const currentLevel = (app: App) => app.project.data<Level>(levelPath(app.level));
 export const selectedObject = (app: App): PlacedObject | undefined => currentLevel(app)?.objects.find((o) => o.id === app.selected);
 export const typeOf = (app: App, name: string) => app.project.data<ObjectType>(typePath(name));
-export const sheetOf = (app: App, name?: string) => (name ? app.project.data<Sheet>(sheetPath(name)) : undefined);
+/** A hand written sheet may leave out what games default. */
+export function sheetOf(app: App, name?: string): Sheet | undefined {
+  const data = name ? app.project.data<Sheet>(sheetPath(name)) : undefined;
+  return data && { ...data, anchor: data.anchor ?? [0.5, 1], clips: data.clips ?? {} };
+}
 export const editLevel = (app: App, change: (level: Level) => void) => app.project.edit<Level>(levelPath(app.level), change);
 
 /** Opens a script, creating the object's own file first when asked. */

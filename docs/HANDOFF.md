@@ -65,4 +65,6 @@ by a person (sound, painting at high resolution, Windows).
 
 - **2026-12-25, engine:** done, last code commit `30e5f8f`. Details, differences and what is
   not verified are at the end of [ENGINE_HANDOFF.md](ENGINE_HANDOFF.md).
-- **Sprites, music:** not started.
+- **Sprites:** S1 done (drawing files load in games and Studio). The Draw and Atlas screen
+  mock-ups wait for approval; no screen is built. See [STUDIO.md](STUDIO.md).
+- **Music:** not started.

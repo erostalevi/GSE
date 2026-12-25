@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import { compile, EVENTS, setTunable, type Emitted, type Problem, type ScriptMeta } from "@gse/compile";
+import { parseArt } from "@gse/runtime/pixels";
 import { parseEffects, parseInput, parseLevel, parseObjectType, parseSheet, stringify } from "@gse/runtime/formats";
 
 export const MAX_BYTES = 8 * 1024 * 1024;
@@ -16,10 +17,14 @@ const DATA = [
   { folder: "input", suffix: ".input.json", parse: parseInput },
   { folder: "sheets", suffix: ".sheet.json", parse: parseSheet },
   { folder: "fx", suffix: ".fx.json", parse: parseEffects },
+  { folder: "art", suffix: ".art.json", parse: parseArt },
 ] as const;
 const ASSET = /\.(png|jpg|jpeg|wav|ogg|mp3|xml|txt)$/i;
 /** Names start with a letter or digit, so there are no hidden files or `..`. */
 const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9 _.-]*$/;
+
+/** By folder and ending, so one folder can hold more than one format. */
+const formatOf = (path: string) => DATA.find((d) => path.startsWith(`${d.folder}/`) && path.endsWith(d.suffix))!;
 
 export class StudioError extends Error {
   readonly status: number;
@@ -36,7 +41,7 @@ export function kindOf(path: string): FileKind {
   if (path.length > 200 || parts.length < 2 || !parts.every((part) => SEGMENT.test(part))) {
     throw new StudioError(`not a file Studio can use: ${path}`, 403);
   }
-  if (DATA.some((d) => parts[0] === d.folder && path.endsWith(d.suffix))) return "data";
+  if (formatOf(path)) return "data";
   if (parts[0] === "code" && path.endsWith(".gse")) return "code";
   if (parts[0] === "assets" && ASSET.test(path)) return "asset";
   throw new StudioError(`not a file Studio can use: ${path}`, 403);
@@ -117,7 +122,7 @@ export async function openProject(root: string, around: Around = (_, change) => 
     let data = content;
     if (Buffer.byteLength(data) > MAX_BYTES) throw new StudioError(`${path} is too large`, 413);
     if (kindOf(path) === "data") {
-      const format = DATA.find((d) => path.startsWith(`${d.folder}/`))!;
+      const format = formatOf(path);
       try {
         const value = JSON.parse(String(content)) as unknown;
         format.parse(value, path);
@@ -192,7 +197,7 @@ export async function openProject(root: string, around: Around = (_, change) => 
           scripts[path] = result.meta;
           problems.push(...result.problems);
         } else if (kind === "data") {
-          const format = DATA.find((d) => path.startsWith(`${d.folder}/`))!;
+          const format = formatOf(path);
           data.set(path, format.parse(JSON.parse((await read(path)).toString("utf8")), path));
         }
       } catch (error) {
@@ -208,6 +213,9 @@ export async function openProject(root: string, around: Around = (_, change) => 
           const [file, name] = link.handler.split(".");
           if (!scripts[`code/shared/${file}.gse`]?.functions.some((f) => f.name === name)) note(path, `the handler "${link.handler}" does not exist`);
         }
+      }
+      if (path.startsWith("sheets/")) {
+        for (const image of (value as ReturnType<typeof parseSheet>).images) if (!list.includes(image)) note(path, `${image} is missing`);
       }
       if (path.startsWith("levels/")) {
         for (const object of (value as ReturnType<typeof parseLevel>).objects) {

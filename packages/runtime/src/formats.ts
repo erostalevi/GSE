@@ -35,7 +35,14 @@ export interface Sheet {
   clips: Record<string, SheetClip>;
   /** Point of a frame that sits at the object's feet, from 0 to 1. */
   anchor: [number, number];
+  /** Art pixels per game unit; 1 when unset. 4 draws a 1024 pixel frame 256 units wide. */
+  scale?: number;
+  /** Filtered scaling instead of hard pixel edges. */
+  smooth?: boolean;
 }
+
+/** A frame's size in game units. */
+export const frameSize = (sheet: Sheet, frame: SheetFrame): [number, number] => [frame.w / (sheet.scale ?? 1), frame.h / (sheet.scale ?? 1)];
 
 export interface PlacedObject {
   id: string;
@@ -184,6 +191,9 @@ const pair = (v: unknown, where: string): [number, number] => {
   return r.length === 2 ? (r as [number, number]) : fail(where, "needs two numbers");
 };
 
+/** The checks the other file formats of the runtime share. */
+export const checks = { object, list, num, int, text, key };
+
 function header(v: unknown, where: string): Json {
   const data = object(v, where);
   return data.format === 1 ? data : fail(where, `unsupported format: ${String(data.format)}`);
@@ -219,7 +229,11 @@ export function parseSheet(v: unknown, where = "sheet"): Sheet {
     clips[name] = { frames: indices, fps: num(clip.fps ?? 10, `${at}.fps`, 0.1, 120), mode: mode as SheetClip["mode"] };
     if (clip.events) clips[name].events = Object.fromEntries(entries(clip.events, at).map(([k, e]) => [k, text(e, at)]));
   }
-  return { format: 1, images, frames, clips, anchor: d.anchor ? pair(d.anchor, `${where}.anchor`) : [0.5, 1] };
+  return {
+    format: 1, images, frames, clips, anchor: d.anchor ? pair(d.anchor, `${where}.anchor`) : [0.5, 1],
+    ...(d.scale !== undefined && { scale: num(d.scale, `${where}.scale`, 0.05, 64) }),
+    ...(d.smooth === true && { smooth: true }),
+  };
 }
 
 function events(v: unknown, where: string): PlacedObject["events"] {
