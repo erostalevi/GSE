@@ -15,6 +15,7 @@ import { applyPlayerLevel, toPlayerLevel, MAX_OBJECTS } from "./maker.ts";
 import { embedded } from "./embed.ts";
 import { defaultStore } from "./save.ts";
 import { createScreen } from "./screen.ts";
+import { systemBindings, type SystemKey } from "./system.ts";
 import { clipFrame, createWorld, LEVEL, TICKS, type Output, type PlayerInput, type ScriptModule, type WorldObject, type WorldState } from "./world.ts";
 
 export interface GameFiles {
@@ -27,6 +28,11 @@ export interface GameFiles {
   view?: { width: number; height: number };
   /** How many local players; by default as many as the level has player objects. */
   players?: number;
+  /**
+   * Development controls: pause, step, rewind, boxes, restart at any time and the link to
+   * Studio. By default only while code can be reloaded, so a built game has none.
+   */
+  debug?: boolean;
   /** Lets players build on the level with Tab. */
   maker?: boolean;
   /** Show a match that runs on a server instead of simulating here. */
@@ -50,6 +56,7 @@ export function byName<T>(files: Record<string, unknown>, folder: string, suffix
 }
 
 export async function runGame(files: GameFiles) {
+  const debug = files.debug ?? !!files.hot;
   const query = new URLSearchParams(embedded() ? "" : location.search);
   const errors: string[] = [];
   const fail = (message: string) => {
@@ -144,19 +151,14 @@ export async function runGame(files: GameFiles) {
 
   // The game's own actions come first: a system key it uses is left to the game.
   const bound = new Set(inputMap.players.flatMap((actionsFor) => Object.values(actionsFor).flat()));
-  const system = {
-    pause: "KeyP", step: "KeyO", build: "Tab", undo: "KeyZ", layer: "KeyL", reset: "KeyN", export: "KeyX", import: "KeyI",
-    back: "BracketLeft", forward: "BracketRight", boxes: "KeyB", restart: "KeyR", mute: "KeyM", fast: "ShiftLeft",
-    panLeft: "ArrowLeft", panRight: "ArrowRight", panUp: "ArrowUp", panDown: "ArrowDown",
-  };
   const input = createInput(Object.fromEntries([
-    ...Object.entries(system).map(([name, code]) => [`gse:${name}`, bound.has(code) && !/^(pan|build|fast)/.test(name) ? [] : [code]]),
+    ...Object.entries(systemBindings({ debug, maker: !!files.maker, bound })),
     ...inputMap.players.flatMap((actionsFor, n) => Object.entries(actionsFor).map(([name, codes]) => [`${n}:${name}`, codes])),
   ]));
-  const key = (name: keyof typeof system) => input.wasPressed(`gse:${name}`);
+  const key = (name: SystemKey) => input.wasPressed(`gse:${name}`);
 
   let paused = false;
-  let showBoxes = query.get("boxes") === "1";
+  let showBoxes = debug && query.get("boxes") === "1";
   let history: WorldState[] = [];
   let cursor = -1;
 
@@ -201,6 +203,8 @@ export async function runGame(files: GameFiles) {
     // Moving on after rewinding replaces what came after.
     if (cursor >= 0 && cursor < history.length - 1) history.length = cursor + 1;
     show(world.step(players()));
+    // Copying the world every step is only worth it when it can be rewound.
+    if (!debug) return;
     history.push(world.snapshot());
     if (history.length > HISTORY) history.shift();
     cursor = history.length - 1;
@@ -355,7 +359,7 @@ export async function runGame(files: GameFiles) {
     if (key("mute")) audio.muted = !audio.muted;
     if (key("boxes")) showBoxes = !showBoxes;
     const mine = players()[0];
-    files.remote!.send({ buttons: toBits(actions, mine.buttons), pointer: mine.pointer, restart: key("restart") });
+    files.remote!.send({ buttons: toBits(actions, mine.buttons), pointer: mine.pointer, restart: key("restart") && (debug || !!world.state.ended) });
     const state = files.remote!.world();
     if (state) world.restore(state);
     particles.update(dt);
@@ -381,7 +385,7 @@ export async function runGame(files: GameFiles) {
     if (key("pause")) paused = !paused;
     if (key("boxes")) showBoxes = !showBoxes;
     if (key("mute")) audio.muted = !audio.muted;
-    if (key("restart")) restart();
+    if (key("restart") && (debug || world.state.ended)) restart();
     if (key("back")) seek(cursor - (input.isDown("gse:fast") ? TICKS : 1));
     if (key("forward")) seek(cursor + (input.isDown("gse:fast") ? TICKS : 1));
     if (key("step") && paused) advance();
@@ -519,7 +523,7 @@ export async function runGame(files: GameFiles) {
   // Only the Studio page that embeds this game, on this machine, may control it.
   const local = /^http:\/\/(127\.0\.0\.1|localhost):\d+$/;
   let studio: string | null = null;
-  addEventListener("message", (event) => {
+  if (debug) addEventListener("message", (event) => {
     if (window.parent === window || event.source !== window.parent || !local.test(event.origin)) return;
     studio = event.origin;
     const message = event.data as { gse?: string; value?: unknown; script?: string; name?: string };
@@ -530,7 +534,7 @@ export async function runGame(files: GameFiles) {
     if (message.gse === "restart") restart();
     if (message.gse === "tune") world.tune(String(message.script), String(message.name), message.value);
   });
-  setInterval(() => {
+  if (debug) setInterval(() => {
     if (studio) window.parent.postMessage({ gse: "state", paused, cursor, length: history.length, watched: world.watched(), errors }, studio);
   }, 200);
 

@@ -297,3 +297,15 @@ collision, grids and tweening are still not provided.
 **Tests.** 114 unit tests and the brawler's three; by hand, a Side view project in Studio:
 Input screen, drawing a tagged box, Play. Not tried: Top view in a window, online play between
 two machines after the change, `onClick` in a browser.
+
+## Release mode
+
+**Goal.** A shipped game has no development controls.
+
+`runGame({ debug })`, by default on only when `hot` is given (development and Studio Play).
+Without it: no pause, step, rewind or box keys, no rewind history, no link to Studio, and R
+restarts only after `level.end()`. Mute and the builder (`maker`) stay. The key list is pure
+code in `runtime/src/system.ts`.
+
+**Risk.** A game that does not pass `hot` in development loses the debug keys; pass
+`debug: true`. **Tests.** `runtime/test/system.test.ts`.
