@@ -35,14 +35,14 @@ function fingerprint(value: string): string {
 }
 
 export function worldRules(id: string, files: Pick<GameFiles, "json" | "scripts" | "start" | "players">) {
-  const level = byName(files.json, "levels", "level", parseLevel)[files.start];
-  if (!level) throw new Error(`there is no level called "${files.start}"`);
+  const levels = byName(files.json, "levels", "level", parseLevel);
+  if (!levels[files.start]) throw new Error(`there is no level called "${files.start}"`);
   const types = byName(files.json, "objects", "object", parseObjectType);
   const actions = actionsOf(byName(files.json, "input", "input", parseInput).main ?? DEFAULT_INPUT);
   const sheets = byName(files.json, "sheets", "sheet", parseSheet);
   const scripts = Object.fromEntries(Object.entries(files.scripts).map(([path, module]) => [path.replace(/^.*?code\//, "").replace(/\.gse$/, ""), module]));
   const players = files.players ?? 2;
-  const make = () => createWorld({ level, types, sheets, scripts, players, seed: 1 + Math.floor(Math.random() * 1e6), saved: {}, onError: console.error });
+  const make = () => createWorld({ levels, start: files.start, types, sheets, scripts, players, seed: 1 + Math.floor(Math.random() * 1e6), saved: {}, onError: console.error });
   // One simulation is reused for every room: each tick loads that room's state.
   const world = make();
   // `@local` values are not part of the state, so each room has its own.

@@ -75,7 +75,9 @@ export async function runGame(files: GameFiles) {
   const fx = { sounds: Object.assign({}, ...Object.values(effectFiles).map((f) => f.sounds)), effects: Object.assign({}, ...Object.values(effectFiles).map((f) => f.effects)) } as ReturnType<typeof parseEffects>;
 
   const levelName = levels[query.get("level") ?? ""] ? query.get("level")! : files.start;
-  const level = levels[levelName];
+  // The level on screen; scripts may move the game to another.
+  let level = levels[levelName];
+  let shown = levelName;
   if (!level) throw new Error(`there is no level called "${levelName}"`);
 
   const scripts: Record<string, ScriptModule> = {};
@@ -86,7 +88,7 @@ export async function runGame(files: GameFiles) {
   for (const [path, url] of Object.entries(files.assets)) urls[path.replace(/^(\.\.?\/)+/, "")] = url;
 
   const images = new Map<string, HTMLImageElement>();
-  const wanted = new Set([...Object.values(sheets).flatMap((s) => s.images), ...level.backgrounds.map((b) => b.image)]);
+  const wanted = new Set([...Object.values(sheets).flatMap((s) => s.images), ...Object.values(levels).flatMap((l) => l.backgrounds.map((b) => b.image))]);
   await Promise.all(
     [...wanted].map(
       (path) =>
@@ -102,7 +104,7 @@ export async function runGame(files: GameFiles) {
 
   const audio = createAudio();
   await Promise.all(
-    [...Object.entries(fx.sounds).map(([name, s]) => [name, s.file] as const), ...(level.music ? [["music", level.music] as const] : [])].map(
+    [...Object.entries(fx.sounds).map(([name, s]) => [name, s.file] as const), ...[...new Set(Object.values(levels).flatMap((l) => (l.music ? [l.music] : [])))].map((file) => [`music:${file}`, file] as const)].map(
       ([name, file]) => (urls[file] ? audio.load({ [name]: urls[file] }).catch((e: Error) => fail(e.message)) : fail(`there is no file ${file}`)),
     ),
   );
@@ -111,33 +113,36 @@ export async function runGame(files: GameFiles) {
   const view = files.view ?? { width: 384, height: 216 };
   const canvas = files.canvas ?? embedded()?.canvas ?? document.body.appendChild(document.createElement("canvas"));
   const screen = createScreen(canvas, { ...view, pixelArt: true });
-  const size = { width: level.width * level.tileSize, height: level.height * level.tileSize };
+  const sizeOf = (l: Level) => ({ width: l.width * l.tileSize, height: l.height * l.tileSize });
+  let size = sizeOf(level);
   const camera = createCamera({ ...view, bounds: { x: 0, y: 0, ...size }, smoothing: 6, pixelSnap: true });
   const particles = createEffects();
 
   const store = defaultStore();
   const saved = ((await store.get(STASH).catch(() => null)) ?? {}) as Record<string, unknown>;
-  // The level being played: the author's, or the player's version of it.
-  let board: Level = level;
-  const tiles = sheets[level.tileset]?.frames.length ?? 0;
-  const madeKey = `gse:maker:${levelName}`;
+  // Each level as played: the author's, or the player's version of it.
+  const boards: Record<string, Level> = { ...levels };
+  const tilesIn = (l: Level) => sheets[l.tileset]?.frames.length ?? 0;
+  const madeKey = (name: string) => `gse:maker:${name}`;
   if (files.maker) {
-    const made = await store.get(madeKey).catch(() => null);
-    if (made) {
+    for (const [name, author] of Object.entries(levels)) {
+      const made = await store.get(madeKey(name)).catch(() => null);
+      if (!made) continue;
       try {
-        board = applyPlayerLevel(level, made, types, tiles);
+        boards[name] = applyPlayerLevel(author, made, types, tilesIn(author));
       } catch (error) {
         fail(`your level could not be opened: ${(error as Error).message}`);
       }
     }
   }
-  const make = () => createWorld({ level: board, types, sheets, scripts, players: files.players, seed: 1 + Math.floor(Math.random() * 1e6), saved, onError: fail });
+  let board = boards[levelName];
+  const make = () => createWorld({ levels: boards, start: levelName, types, sheets, scripts, players: files.players, seed: 1 + Math.floor(Math.random() * 1e6), saved, onError: fail });
   let world = make();
 
   // Put a match back after a code change reloaded the page.
   try {
     const kept = JSON.parse(sessionStorage.getItem(STASH) ?? "null") as { level: string; state: WorldState } | null;
-    if (kept?.level === levelName && kept.state.objects.every((o) => o.type === LEVEL || types[o.type])) world.restore(kept.state);
+    if (kept?.level === levelName && boards[kept.state.level] && kept.state.objects.every((o) => o.type === LEVEL || types[o.type])) world.restore(kept.state);
     sessionStorage.removeItem(STASH);
   } catch {
     // A stale or unreadable copy just means a fresh start.
@@ -169,6 +174,7 @@ export async function runGame(files: GameFiles) {
     paused = true;
     cursor = Math.max(0, Math.min(history.length - 1, index));
     world.restore(history[cursor]);
+    follows();
   };
 
   function show(outputs: Output[]) {
@@ -201,11 +207,31 @@ export async function runGame(files: GameFiles) {
     return out;
   }
 
+  /** Draws and sounds like the level the world is in now. */
+  function follows() {
+    if (world.state.level === shown || !boards[world.state.level]) return;
+    shown = world.state.level;
+    level = levels[shown];
+    board = boards[shown];
+    size = sizeOf(level);
+    layers = drawLayers();
+    camera.setBounds({ x: 0, y: 0, ...size });
+    // Arrive looking at the players, not travelling across the level to them.
+    frame(10);
+    target = Math.max(0, board.layers.findIndex((l) => l.kind === "solid"));
+    palette = paletteOf();
+    made.length = 0;
+    playMusic();
+  }
+
+  const playMusic = () => audio.music(level.music && audio.has(`music:${level.music}`) ? `music:${level.music}` : null);
+
   function advance() {
     // Moving on after rewinding replaces what came after.
     if (cursor >= 0 && cursor < history.length - 1) history.length = cursor + 1;
     show(world.step(players()));
     // Copying the world every step is only worth it when it can be rewound.
+    follows();
     if (!debug) return;
     history.push(world.snapshot());
     if (history.length > HISTORY) history.shift();
@@ -218,6 +244,7 @@ export async function runGame(files: GameFiles) {
     world = make();
     history = [];
     cursor = -1;
+    follows();
   }
 
   // ---- building ----
@@ -231,10 +258,11 @@ export async function runGame(files: GameFiles) {
   const made: Level[] = [];
   const placeable = Object.keys(types).filter((name) => types[name].placeable);
   const SLOT = 18;
-  const palette = [
-    ...Array.from({ length: Math.min(tiles, 40) }, (_, i) => ({ tile: i + 1 })),
+  const paletteOf = () => [
+    ...Array.from({ length: Math.min(tilesIn(level), 40) }, (_, i) => ({ tile: i + 1 })),
     ...placeable.map((type) => ({ type })),
   ];
+  let palette = paletteOf();
   const slotAt = (x: number, y: number) => {
     const perRow = Math.floor(view.width / SLOT);
     const index = y >= 2 && y < 2 + Math.ceil(palette.length / perRow) * SLOT ? Math.floor((y - 2) / SLOT) * perRow + Math.floor(x / SLOT) : -1;
@@ -242,10 +270,10 @@ export async function runGame(files: GameFiles) {
   };
 
   const change = (next: Level) => {
-    board = next;
+    board = boards[shown] = next;
     layers = drawLayers();
     restart();
-    void store.set(madeKey, toPlayerLevel(board)).catch(() => (notice = "Not saved"));
+    void store.set(madeKey(shown), toPlayerLevel(board)).catch(() => (notice = "Not saved"));
   };
   const keep = () => {
     made.push(board);
@@ -275,7 +303,7 @@ export async function runGame(files: GameFiles) {
       cells[column] = value;
       data.layers[name][row] = cells.join(",");
     }
-    change(applyPlayerLevel(level, data, types, tiles));
+    change(applyPlayerLevel(levels[shown], data, types, tilesIn(level)));
   }
 
   const point = (event: PointerEvent) => screen.toGame(event.clientX, event.clientY);
@@ -310,14 +338,14 @@ export async function runGame(files: GameFiles) {
     camera.lookAt({ x: camera.x + (held("Right") - held("Left")) * speed, y: camera.y + (held("Down") - held("Up")) * speed });
     if (key("layer")) target = (target + 1) % level.layers.length;
     if (key("undo") && made.length) change(made.pop()!);
-    if (key("reset")) (keep(), change(level));
-    if (key("export")) void exportFile(`${levelName}.level.json`, JSON.stringify(toPlayerLevel(board))).then((ok) => (notice = ok ? "Saved to a file" : ""));
+    if (key("reset")) (keep(), change(levels[shown]));
+    if (key("export")) void exportFile(`${shown}.level.json`, JSON.stringify(toPlayerLevel(board))).then((ok) => (notice = ok ? "Saved to a file" : ""));
     if (key("import")) {
       void importFile(["json"]).then((file) => {
         if (!file) return;
         if (file.text.length > 2_000_000) return void (notice = "That file is too large");
         keep();
-        change(applyPlayerLevel(level, JSON.parse(file.text), types, tiles));
+        change(applyPlayerLevel(levels[shown], JSON.parse(file.text), types, tilesIn(level)));
         notice = `Opened ${file.name}`;
       }).catch((error: Error) => (notice = error.message));
     }
@@ -364,6 +392,7 @@ export async function runGame(files: GameFiles) {
     files.remote!.send({ buttons: toBits(actions, mine.buttons), pointer: mine.pointer, restart: key("restart") && (debug || !!world.state.ended) });
     const state = files.remote!.world();
     if (state) world.restore(state);
+    follows();
     particles.update(dt);
     camera.update(dt);
     frame(dt);
@@ -549,7 +578,8 @@ export async function runGame(files: GameFiles) {
     if (text !== written && text !== "{}") (written = text), void store.set(STASH, next).catch(() => {});
   }, 2000);
 
-  if (level.music && audio.has("music")) audio.music("music");
+  follows();
+  playMusic();
   loop.start();
 
   return {

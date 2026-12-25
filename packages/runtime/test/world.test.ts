@@ -241,3 +241,39 @@ export function nudge() { if (last) last.x += 5; }`);
   world.step();
   assert.equal(world.state.objects[0].x, 30);
 });
+
+test("level.go takes the players to a named spawn and leaves the old level behind", async () => {
+  const door = await script("objects/door", `
+@shared("Scene") let visits = 0;
+@shared("Global") let trips = 0;
+function onLoad() { hud("here", level.name); }
+function onTouch(other) { if (other.player === null) return; visits++; trips++; level.go("nowhere"); level.go("cave", "first"); level.go("cave", "west"); }`);
+  const room = (objects: Level["objects"], spawns: Level["spawns"]) => ({ ...level(objects), spawns });
+  const kinds = { ...types, door: parseObjectType({ format: 1, w: 16, h: 16, code: "objects/door" }) };
+  const errors: string[] = [];
+  const options = {
+    levels: {
+      yard: room([{ id: "a", type: "door", x: 100, y: 112 }], [{ x: 40, y: 100 }]),
+      cave: room([{ id: "b", type: "crate", x: 10, y: 10 }, { id: "player-1", type: "plate", x: 20, y: 10 }], [{ x: 200, y: 50, name: "first" }, { x: 60, y: 80, name: "west" }]),
+    },
+    start: "yard", types: kinds, scripts: { "objects/door": door }, players: 1, onError: (m: string) => errors.push(m),
+  };
+  const world = createWorld(options);
+  world.state.objects.find((o) => o.player === 0)!.x = 100;
+  for (let i = 0; i < 60 && world.state.level === "yard"; i++) world.step();
+  const [player, ...rest] = world.state.objects;
+  assert.equal(world.state.level, "cave");
+  assert.deepEqual([player.x, player.y, player.vx, player.vy], [60, 80, 0, 0], "the last request wins");
+  assert.deepEqual(rest.map((o) => o.type).sort(), ["crate", "plate"]);
+  assert.equal(new Set(world.state.objects.map((o) => o.id)).size, 3, "ids stay unique");
+  assert.deepEqual(world.state.shared, { "global:trips": 1 });
+  assert.deepEqual(world.state.hud, {});
+  assert.match(errors.join(), /no level called "nowhere"/);
+
+  // A state from one level put into a world that is showing another.
+  const other = createWorld(options);
+  other.restore(world.snapshot());
+  assert.equal(other.level.spawns[1].name, "west");
+  for (let i = 0; i < 40; i++) other.step();
+  assert.equal(other.state.objects[0].ground, true);
+});

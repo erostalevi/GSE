@@ -57,6 +57,13 @@ export interface Layer {
   rows: string[];
 }
 
+export interface Spawn {
+  x: number;
+  y: number;
+  /** So another level can send players here: `level.go(name, spawn)`. */
+  name?: string;
+}
+
 export interface Level {
   format: 1;
   width: number;
@@ -68,7 +75,7 @@ export interface Level {
   layers: Layer[];
   objects: PlacedObject[];
   /** Where players without a placed object appear. */
-  spawns: { x: number; y: number }[];
+  spawns: Spawn[];
   /** Pixels per second squared, pulling dynamic objects down. 0 for none. */
   gravity: number;
   music?: string;
@@ -266,7 +273,10 @@ export function parseLevel(v: unknown, where = "level"): Level {
     tileset: safePath(d.tileset, `${where}.tileset`),
     layers, objects,
     gravity: num(d.gravity ?? 900, `${where}.gravity`, -10_000, 10_000),
-    spawns: list(d.spawns ?? [], where, 64).map((s) => ({ x: num(object(s, where).x, where), y: num(object(s, where).y, where) })),
+    spawns: list(d.spawns ?? [], where, 64).map((s) => {
+      const spawn = object(s, where);
+      return { x: num(spawn.x, where), y: num(spawn.y, where), ...(spawn.name !== undefined && spawn.name !== "" && { name: key(text(spawn.name, where, 40), where) }) };
+    }),
   };
   if (d.music) level.music = safePath(d.music, `${where}.music`);
   if (d.code) level.code = safePath(d.code, `${where}.code`);

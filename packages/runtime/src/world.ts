@@ -93,6 +93,8 @@ export interface WorldObject {
 }
 
 export interface WorldState {
+  /** The level being played. */
+  level: string;
   tick: number;
   seed: number;
   nextId: number;
@@ -117,7 +119,11 @@ export interface Output {
 }
 
 export interface WorldOptions {
-  level: Level;
+  /** A game of one level. Or give `levels` and `start`. */
+  level?: Level;
+  levels?: Record<string, Level>;
+  /** The level to begin in, by its name in `levels`. */
+  start?: string;
   types: Record<string, ObjectType>;
   sheets?: Record<string, Sheet>;
   /** By file path without extension, e.g. "objects/crate" or "shared/doors". */
@@ -169,7 +175,11 @@ export function clipFrame(sheet: Sheet, name: string, ticks: number): number {
 }
 
 export function createWorld(options: WorldOptions) {
-  const { level, sheets = {}, scripts = {} } = options;
+  const { sheets = {}, scripts = {} } = options;
+  const levels = options.levels ?? { [options.start ?? "main"]: options.level! };
+  const first = options.start ?? Object.keys(levels)[0];
+  if (!Object.hasOwn(levels, first) || !levels[first]) throw new Error(`there is no level called "${first}"`);
+  let level = levels[first];
   // The level's own script runs on a hidden object.
   const types: Record<string, ObjectType> = { ...options.types, [LEVEL]: { format: 1, w: 1, h: 1, body: "none", props: {} } };
   const report = options.onError ?? ((message: string) => console.error(message));
@@ -180,18 +190,28 @@ export function createWorld(options: WorldOptions) {
     report(message);
   };
 
-  const map = createTilemap(level.width, level.height, level.tileSize);
-  for (const layer of level.layers) {
-    if (layer.kind !== "solid" && layer.kind !== "oneway") continue;
-    const cells = parseRows(layer.rows, level.width, level.height, layer.name);
-    cells.forEach((tile, i) => {
-      if (tile) map.set(i % level.width, Math.floor(i / level.width), layer.kind === "solid" ? 1 : 2);
-    });
+  let map = createTilemap(1, 1, 1);
+  let built = "";
+  /** Makes `name` the current level and builds what collides in it. */
+  function build(name: string) {
+    level = levels[name];
+    built = name;
+    map = createTilemap(level.width, level.height, level.tileSize);
+    for (const layer of level.layers) {
+      if (layer.kind !== "solid" && layer.kind !== "oneway") continue;
+      const cells = parseRows(layer.rows, level.width, level.height, layer.name);
+      cells.forEach((tile, i) => {
+        if (tile) map.set(i % level.width, Math.floor(i / level.width), layer.kind === "solid" ? 1 : 2);
+      });
+    }
   }
+  build(first);
+  /** Asked for by a script; taken up at the end of the step, never in the middle of one. */
+  let travel: { level: string; spawn?: string } | null = null;
   const kind = (tile: number): TileKind => (tile === 1 ? "solid" : tile === 2 ? "oneway" : "empty");
 
   let state: WorldState = {
-    tick: 0, seed: (options.seed ?? 1) % 2147483647 || 1, nextId: 1, freeze: 0, ended: false, hud: {}, started: false,
+    level: first, tick: 0, seed: (options.seed ?? 1) % 2147483647 || 1, nextId: 1, freeze: 0, ended: false, hud: {}, started: false,
     objects: [], shared: structuredClone(options.saved ?? {}), timers: [], previous: {},
   };
   let output: Output[] = [];
@@ -290,10 +310,16 @@ export function createWorld(options: WorldOptions) {
 
   const builtins = (script: string) => ({
     level: {
-      width: level.width * level.tileSize,
-      height: level.height * level.tileSize,
+      get name() { return state.level; },
+      get width() { return level.width * level.tileSize; },
+      get height() { return level.height * level.tileSize; },
       /** The points where players appear. */
-      spawns: structuredClone(level.spawns),
+      get spawns() { return structuredClone(level.spawns); },
+      /** Takes the players to another level, at a named spawn if one is given. */
+      go: (name: string, spawn?: string) => {
+        if (!Object.hasOwn(levels, name)) return void complain(`${script}: there is no level called "${name}"`);
+        travel = { level: name, spawn };
+      },
       get: (id: string) => {
         const found = find(id);
         return found ? handle(found) : null;
@@ -499,19 +525,55 @@ export function createWorld(options: WorldOptions) {
     object.clipSince = state.tick;
   }
 
-  const spawnPoint = (player: number) => level.spawns[player % Math.max(1, level.spawns.length)] ?? { x: 32, y: 32 };
+  const spawnPoint = (player: number, name?: string) => {
+    const spot = (name ? level.spawns.find((s) => s.name === name) : undefined) ?? level.spawns[player % Math.max(1, level.spawns.length)];
+    return spot ? { x: spot.x, y: spot.y } : { x: 32, y: 32 };
+  };
 
-  if (level.code) create({ id: "level", type: LEVEL, x: 0, y: 0, code: level.code }, null);
-
-  for (const placed of level.objects) {
-    if (!types[placed.type]) complain(`${placed.id}: there is no object type called "${placed.type}"`);
-    else if (!types[placed.type].player) create(placed, null);
+  /** The level's script and every placed object that no player controls. */
+  function populate() {
+    if (level.code) create({ id: "level", type: LEVEL, x: 0, y: 0, code: level.code }, null);
+    for (const placed of level.objects) {
+      if (!types[placed.type]) complain(`${placed.id}: there is no object type called "${placed.type}"`);
+      else if (!types[placed.type].player) {
+        // A player carried in from another level may already have this id.
+        const taken = state.objects.some((o) => o.id === placed.id);
+        create(taken ? { ...placed, id: `${placed.id}-n${state.nextId++}` } : placed, null);
+      }
+    }
   }
+
+  populate();
   // Player objects placed in the level are the players, in order; extra ones use spawn points.
   const placedPlayers = level.objects.filter((o) => types[o.type]?.player);
-  const playerType = placedPlayers[0]?.type ?? Object.keys(types).find((name) => types[name].player);
+  const anyPlayerType = Object.values(levels).flatMap((l) => l.objects).find((o) => types[o.type]?.player)?.type
+    ?? Object.keys(types).find((name) => types[name].player);
+  const playerType = placedPlayers[0]?.type ?? anyPlayerType;
   for (let player = 0; player < (options.players ?? Math.max(placedPlayers.length, 1)) && playerType; player++) {
     create(placedPlayers[player] ?? { id: `player-${player + 1}`, type: playerType, ...spawnPoint(player) }, player);
+  }
+
+  /** Moves to another level: players come along, what belonged to the old one is left. */
+  function arrive(to: { level: string; spawn?: string }) {
+    const players = state.objects.filter((o) => o.player !== null);
+    build(to.level);
+    state.level = to.level;
+    state.objects = players;
+    state.timers = [];
+    state.hud = {};
+    state.freeze = 0;
+    for (const at of Object.keys(state.shared)) if (at.startsWith("scene:")) delete state.shared[at];
+    for (const at of [...locals.keys()]) if (!players.some((p) => at.startsWith(`${p.id}:`))) locals.delete(at);
+    for (const object of players) {
+      Object.assign(object, spawnPoint(object.player!, to.spawn), { vx: 0, vy: 0, ground: false, bumping: false, outside: false, touching: [], overlapping: [] });
+    }
+    populate();
+    // Loaded now, so the first picture of the level is already as its scripts set it up.
+    const added = state.objects.filter((o) => !o.spawned);
+    for (const object of added) start(object);
+    drain();
+    for (const object of added) if (state.objects.includes(object)) dispatch(object, "onStart");
+    drain();
   }
 
   /** The body of an object, and the named boxes of the frame it shows. */
@@ -696,13 +758,21 @@ export function createWorld(options: WorldOptions) {
     animationEnds();
     frameEvents();
     drain();
+    if (travel) {
+      const to = travel;
+      travel = null;
+      arrive(to);
+    }
     state.previous = structuredClone(players);
     state.tick++;
     return output;
   }
 
   return {
-    level,
+    /** The level being played. */
+    get level() {
+      return level;
+    },
     step,
     boxes: boxesOf,
     get state() {
@@ -715,6 +785,8 @@ export function createWorld(options: WorldOptions) {
       if (local) locals = local;
       state = structuredClone(saved);
       queue = [];
+      travel = null;
+      if (state.level !== built) build(Object.hasOwn(levels, state.level) ? state.level : first);
     },
     /** Changes a `@tunable` value while running. */
     tune(script: string, name: string, value: unknown) {

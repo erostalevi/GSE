@@ -317,3 +317,23 @@ code in `runtime/src/system.ts`.
 `runGame({ camera: { maxZoom, padding } })`, `maxZoom` 1 by default (it was fixed at 1.4).
 The camera stays on whole pixels. The brawler keeps 1.4. **Risk.** Existing games look more
 zoomed out. **Tests.** A camera case in `runtime/test/runtime.test.ts`.
+
+## Several levels
+
+**Goal.** A game has more than one room, title screen included.
+
+Scripts read `level.name` and call `level.go(name, spawn?)`. Spawns may be named (Studio:
+Level screen, Spawns). The current level is part of the world state, so rewind and online
+play cross levels. The change happens at the end of the step, and the new level's `onLoad`
+and `onStart` run before it is first drawn.
+
+| Kept | Cleared |
+|---|---|
+| Player objects with their values, `Global`, `Player`, `Type`, `Group` | Other objects, `Scene` values, timers, on-screen text, freeze |
+
+- An unknown spawn name uses the player's usual spawn; an unknown level is reported.
+- A room does not remember what happened in it: keep a `Global` value and check it in `onLoad`.
+- Put a spawn away from the door that leads back, or the player goes straight back.
+- All players are in one level. `WorldOptions` takes `levels` and `start`; `level` alone still works.
+
+**Risk.** Every level's pictures and sounds load at the start. **Tests.** `world.test.ts`.
