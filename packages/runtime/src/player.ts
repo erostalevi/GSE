@@ -187,7 +187,10 @@ export async function runGame(files: GameFiles) {
   const input = createInput(Object.fromEntries([
     ...Object.entries(systemBindings({ debug, maker: !!files.maker, bound })),
     ...inputMap.players.flatMap((actionsFor, n) => Object.entries(actionsFor).map(([name, codes]) => [`${n}:${name}`, codes])),
-  ]));
+  ]), {
+    // With several players on one screen each has their own pad; alone, any pad will do.
+    padFor: (action) => (inputMap.players.length > 1 && !files.remote && /^\d+:/.test(action) ? Number(action.split(":")[0]) : undefined),
+  });
   const key = (name: SystemKey) => input.wasPressed(`gse:${name}`);
 
   let paused = false;

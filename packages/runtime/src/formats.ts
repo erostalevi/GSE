@@ -130,7 +130,10 @@ export const DEFAULT_INPUT: InputMap = {
       left: ["KeyA", "PadLeft"], right: ["KeyD", "PadRight"], up: ["KeyW", "PadUp"], down: ["KeyS", "PadDown"],
       a: ["Space", "Pad0"], b: ["KeyF", "Mouse0", "Pad2"], use: ["KeyE", "Pad3"],
     },
-    { left: ["ArrowLeft"], right: ["ArrowRight"], up: ["ArrowUp"], down: ["ArrowDown"], a: ["Slash"], b: ["Period"], use: ["ShiftRight"] },
+    {
+      left: ["ArrowLeft", "PadLeft"], right: ["ArrowRight", "PadRight"], up: ["ArrowUp", "PadUp"], down: ["ArrowDown", "PadDown"],
+      a: ["Slash", "Pad0"], b: ["Period", "Pad2"], use: ["ShiftRight", "Pad3"],
+    },
   ],
 };
 

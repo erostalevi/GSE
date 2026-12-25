@@ -108,3 +108,17 @@ test("a camera framing one point settles at the largest zoom allowed, on whole p
   const corner = camera.toScreen({ x: 0, y: 0 });
   assert.deepEqual([corner.x % 1, corner.y % 1], [0, 0]);
 });
+
+test("each player can have their own gamepad, and a lone player any", () => {
+  const pad = (...on: number[]) => ({ buttons: [0, 1].map((i) => ({ pressed: on.includes(i) })), axes: [0, 0] }) as unknown as Gamepad;
+  let pads: (Gamepad | null)[] = [pad(), null, pad(0)];
+  const input = createInput({ "0:a": ["Pad0"], "1:a": ["Pad0"], any: ["Pad0"] }, { target: new EventTarget(), gamepads: () => pads, padFor: (a) => (a === "any" ? undefined : Number(a[0])) });
+  input.poll();
+  assert.deepEqual([input.isDown("0:a"), input.isDown("1:a"), input.isDown("any"), input.wasPressed("1:a")], [false, true, true, true]);
+  input.endUpdate();
+  input.poll();
+  assert.equal(input.wasPressed("1:a"), false);
+  pads = [pad(0)];
+  input.poll();
+  assert.deepEqual([input.isDown("0:a"), input.isDown("1:a"), input.wasPressed("0:a")], [true, false, true]);
+});

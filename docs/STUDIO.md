@@ -415,3 +415,10 @@ All optional. A click takes the object drawn on top. Studio edits layer opacity,
 type's opacity, order and glow; `speedY` and `y` are edited in the level file. **Risk.**
 Large translucent layers cost frame time; not measured in a webview. **Tests.**
 `world.test.ts`.
+
+## A gamepad for each player
+
+With two or more players in the input map, player n reads pad n, in the browser's order
+(empty slots are skipped, so unplugging one moves the later ones up). With one player, and
+online, any pad works. The default second player now has pad bindings. **Risk.** Not tried
+with real pads. **Tests.** `runtime.test.ts`.
