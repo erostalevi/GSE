@@ -148,7 +148,7 @@ install stopped and left no `gse` command.
 **Change.** `install.mjs` also looks in `~/.cargo/bin` and asks `rustup which cargo`.
 
 **Still open.** Without Rust the one line install fails until a release with window hosts is
-published (push a `v*` tag).
+published (run the `release` workflow from main with a version).
 
 **Tests.** By hand: a clean install into an empty `GSE_HOME` on macOS arm64 with `cargo` off the
 PATH. Not tried on Windows.
