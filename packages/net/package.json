@@ -3,12 +3,29 @@
   "version": "0.1.0",
   "type": "module",
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
-    "./server": { "types": "./dist/server.d.ts", "default": "./dist/server.js" },
-    "./master": { "types": "./dist/master.d.ts", "default": "./dist/master.js" }
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    },
+    "./master": {
+      "types": "./dist/master.d.ts",
+      "default": "./dist/master.js"
+    }
   },
-  "bin": { "gse-master": "./dist/masterMain.js" },
-  "files": ["dist"],
-  "scripts": { "build": "tsc -p . && node -e \"require('fs').chmodSync('dist/masterMain.js', 0o755)\"" },
-  "dependencies": { "ws": "^8.23.4" }
+  "bin": {
+    "gse-master": "./dist/masterMain.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p . && node -e \"require('fs').chmodSync('dist/masterMain.js', 0o755)\""
+  },
+  "dependencies": {
+    "ws": "^8.23.4"
+  }
 }

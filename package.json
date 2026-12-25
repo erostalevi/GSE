@@ -3,8 +3,17 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "engines": { "node": ">=22.18" },
-  "workspaces": ["packages/schema", "packages/compile", "packages/runtime", "packages/net", "packages/studio", "packages/cli"],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "workspaces": [
+    "packages/schema",
+    "packages/compile",
+    "packages/runtime",
+    "packages/net",
+    "packages/studio",
+    "packages/cli"
+  ],
   "scripts": {
     "build": "npm run build -w @gse/schema -w @gse/compile -w @gse/runtime -w @gse/net -w @gse/studio -w @gse/cli",
     "test": "node --test --test-force-exit --test-timeout=120000 \"packages/*/test/*.test.ts\""

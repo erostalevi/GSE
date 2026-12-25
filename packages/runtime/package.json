@@ -2,7 +2,32 @@
   "name": "@gse/runtime",
   "version": "0.1.0",
   "type": "module",
-  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }, "./music": { "types": "./dist/music.d.ts", "default": "./dist/music.js" }, "./song": { "types": "./dist/song.d.ts", "default": "./dist/song.js" }, "./pixels": { "types": "./dist/pixels.d.ts", "default": "./dist/pixels.js" }, "./formats": { "types": "./dist/formats.d.ts", "default": "./dist/formats.js" } },
-  "files": ["dist"],
-  "scripts": { "build": "tsc -p ." }
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./formats": {
+      "types": "./dist/formats.d.ts",
+      "default": "./dist/formats.js"
+    },
+    "./music": {
+      "types": "./dist/music.d.ts",
+      "default": "./dist/music.js"
+    },
+    "./song": {
+      "types": "./dist/song.d.ts",
+      "default": "./dist/song.js"
+    },
+    "./pixels": {
+      "types": "./dist/pixels.d.ts",
+      "default": "./dist/pixels.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p ."
+  }
 }
