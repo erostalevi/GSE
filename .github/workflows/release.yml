@@ -1,4 +1,4 @@
-# Run by hand with a version. Builds the window host for each platform, records the
+# Run by hand with a version. Builds the window host for each Mac processor (macOS only for now), records the
 # checksums in the tagged source and publishes the binaries as a GitHub release.
 name: release
 on:
@@ -29,7 +29,6 @@ jobs:
         include:
           - { os: macos-latest, target: aarch64-apple-darwin, asset: gse-host-darwin-arm64, file: gse-host }
           - { os: macos-latest, target: x86_64-apple-darwin, asset: gse-host-darwin-x64, file: gse-host }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc, asset: gse-host-win32-x64.exe, file: gse-host.exe }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,7 +72,7 @@ jobs:
           node -e '
             const fs = require("fs"), crypto = require("crypto"), sums = {};
             for (const name of fs.readdirSync("assets")) {
-              const key = name.replace(/^gse-host-|\.exe$/g, "");
+              const key = name.replace(/^gse-host-/, "");
               sums[key] = crypto.createHash("sha256").update(fs.readFileSync(`assets/${name}`)).digest("hex");
             }
             fs.writeFileSync("host/checksums.json", JSON.stringify(sums, null, 2) + "\n");

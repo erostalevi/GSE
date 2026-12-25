@@ -24,6 +24,7 @@ export function hostBinary(platform: string = process.platform, arch: string = p
   }
   const found = candidates.find((path) => path && existsSync(path));
   if (!found) {
+    if (platform === "win32") throw new Error("Windows is not supported for now: no window host is published for it");
     throw new Error(
       `no host binary for ${platformKey(platform, arch)}. Run the GSE installer again, or build it with "cargo build --release" in ${join(root, "host")}`,
     );

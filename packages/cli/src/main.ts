@@ -16,7 +16,7 @@ const HELP = `gse ${version}
 
   gse new [name]     create a project (--yes, --template, --language, --pm, --pace, ...)
   gse dev            run the game in a window with live reload (--players N)
-  gse bundle         build the app (--target mac|win|web, repeatable; --arch x64|arm64)
+  gse bundle         build the app (--target mac|web, repeatable; --arch x64|arm64)
   gse studio [dir]   edit the game in GSE Studio (--no-window prints the address)
   gse sync           put the project's GSE libraries in place
   gse update         install the newest GSE and move this project to it

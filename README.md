@@ -1,28 +1,24 @@
 # GSE (GenericScriptEngine)
 
-Make small 2D games in JavaScript or TypeScript and ship them as **native desktop apps** for macOS and Windows.
+Make small 2D games in JavaScript or TypeScript and ship them as **native desktop apps** for macOS.
 
 GSE uses the webview already in the operating system instead of bundling a browser, so a finished game is a few megabytes. A shipped game loads its files from inside the app: there is no local server and no open port.
 
-> **Status: early (0.1.0).** Tried on macOS (Apple Silicon). Windows is built and tested only in CI and has not been played on a real machine.
+> **Status: early (0.1.0).** macOS only for now, tried on Apple Silicon.
 
 ## Install
-
-You need [git](https://git-scm.com) and [Node](https://nodejs.org) 22.18 or newer.
-
-**macOS**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/erostalevi/GSE/main/install.sh | sh
 ```
 
-**Windows** (PowerShell)
+Then run `gse` in the same terminal. Nothing to download by hand and no shell setup.
 
-```powershell
-irm https://raw.githubusercontent.com/erostalevi/GSE/main/install.ps1 | iex
-```
-
-The installer works in `~/.gse` and needs no administrator rights. It downloads the native window from the GitHub release; until a release is published it compiles it instead, which needs [Rust](https://rustup.rs).
+- Everything lives in `~/.gse`, including the native window from the GitHub release.
+- If there is no Node 22.18 or newer, a private copy goes to `~/.gse/node`.
+- If there is no git, macOS is asked to install its Command Line Tools.
+- `gse` is linked into `/opt/homebrew/bin`, `/usr/local/bin` or `~/.local/bin`, whichever
+  your terminal already searches. On a new Mac that asks for your password once.
 
 ## Quick start
 
@@ -55,7 +51,7 @@ gse studio            # start window: open or create a project
 gse studio my-game    # open a project
 ```
 
-The installer also adds "GSE Studio" to your applications (macOS) or Start menu (Windows).
+The installer also adds "GSE Studio" to your applications.
 Edit together on the same network with "Invite". See [docs/STUDIO.md](docs/STUDIO.md).
 
 - **Sprites:** draw pixel art or paint up to 4096 pixels, with layers and frames; pack
@@ -73,7 +69,7 @@ Edit together on the same network with "Invite". See [docs/STUDIO.md](docs/STUDI
 |---|---|
 | `gse new [name]` | Create a project through a short wizard (`--yes` accepts defaults) |
 | `gse dev [--players N]` | Run with live reload; `N` windows to try multiplayer |
-| `gse bundle [--target mac\|win]` | Build the `.app` or `.exe` |
+| `gse bundle` | Build the `.app` |
 | `gse sync` | Restore GSE libraries after cloning a game (run before `npm install`) |
 | `gse update` | Install the newest GSE and move the project to it |
 | `gse doctor` | Check this machine |
@@ -150,7 +146,6 @@ Then set `multiplayer.master` in the game's manifest.
 Games are not signed with paid certificates.
 
 - **macOS:** open it once, then System Settings > Privacy & Security > Open Anyway.
-- **Windows:** More info > Run anyway.
 
 ## Play it on a web page
 

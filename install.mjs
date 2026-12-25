@@ -1,10 +1,10 @@
 // Builds one GSE version from ~/.gse/repo into ~/.gse/versions/<v> and points `gse` at the newest.
-// Used by install.sh, install.ps1 and `gse update`. No dependencies: it runs before anything is installed.
+// Used by install.sh and `gse update`. macOS only for now. No dependencies: it runs before anything is installed.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync,
-  writeFileSync,
+  appendFileSync, chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync,
+  renameSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -13,8 +13,7 @@ const RELEASES = "https://github.com/erostalevi/GSE/releases/download";
 const home = process.env.GSE_HOME ?? join(homedir(), ".gse");
 const repo = join(home, "repo");
 const versions = join(home, "versions");
-const windows = process.platform === "win32";
-const hostFile = windows ? "gse-host.exe" : "gse-host";
+const hostFile = "gse-host";
 const platform = `${process.platform}-${process.arch}`;
 
 const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
@@ -29,14 +28,14 @@ const compare = (a, b) => {
 const releaseTags = () =>
   git("tag", "--list", "v*").split("\n").filter((t) => /^v\d+\.\d+\.\d+$/.test(t)).map((t) => t.slice(1)).sort(compare);
 
-/** Fetches every published host, so this machine can also bundle for the others. */
+/** Fetches the published Mac hosts: both processors, so games can be bundled for either. */
 async function downloadHost(source, version) {
   const manifest = join(source, "host", "checksums.json");
   if (!existsSync(manifest)) return false;
   let own = false;
   for (const [key, expected] of Object.entries(JSON.parse(readFileSync(manifest, "utf8")))) {
-    if (!/^(darwin|win32)-(arm64|x64)$/.test(key)) continue;
-    const response = await fetch(`${RELEASES}/v${version}/gse-host-${key}${key.startsWith("win32") ? ".exe" : ""}`);
+    if (!/^darwin-(arm64|x64)$/.test(key)) continue;
+    const response = await fetch(`${RELEASES}/v${version}/gse-host-${key}`);
     if (!response.ok) continue;
     const data = Buffer.from(await response.arrayBuffer());
     if (createHash("sha256").update(data).digest("hex") !== expected) {
@@ -51,7 +50,7 @@ async function downloadHost(source, version) {
 function writeHost(source, key, data) {
   const dir = join(source, "hosts", key);
   mkdirSync(dir, { recursive: true });
-  const path = join(dir, key.startsWith("win32") ? "gse-host.exe" : "gse-host");
+  const path = join(dir, hostFile);
   writeFileSync(path, data);
   chmodSync(path, 0o755);
 }
@@ -123,53 +122,84 @@ async function install(wanted) {
   return version;
 }
 
+const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
+/** The Node that install.sh downloaded, when the Mac had none that would do. */
+const ownNode = () => process.execPath.startsWith(join(home, "node") + "/");
+
 /** `gse` runs the newest installed version; that one hands projects to the version they ask for. */
 function writeLauncher() {
   const newest = readdirSync(versions).filter((v) => /^\d+\.\d+\.\d+$/.test(v)).sort(compare).at(-1);
   const entry = join(versions, newest, "packages", "cli", "bin", "gse.js");
   const bin = join(home, "bin");
   mkdirSync(bin, { recursive: true });
-  if (windows) {
-    // Relative to the script, so user names outside cmd's code page do not break it.
-    writeFileSync(join(bin, "gse.cmd"), `@echo off\r\nnode "%~dp0..\\versions\\${newest}\\packages\\cli\\bin\\gse.js" %*\r\n`);
-  } else {
-    const quoted = `'${entry.replaceAll("'", "'\\''")}'`;
-    writeFileSync(join(bin, "gse"), `#!/bin/sh\nexec node ${quoted} "$@"\n`);
-    chmodSync(join(bin, "gse"), 0o755);
-  }
+  // With a private Node, games still need to find its `npm`.
+  const start = ownNode() ? `PATH=${quote(dirname(process.execPath))}:$PATH\nexport PATH\nexec ${quote(process.execPath)}` : "exec node";
+  writeFileSync(join(bin, "gse"), `#!/bin/sh\n${start} ${quote(entry)} "$@"\n`);
+  chmodSync(join(bin, "gse"), 0o755);
   return bin;
 }
 
+/**
+ * An installer cannot change the PATH of the terminal that ran it, so `gse` is linked into a
+ * folder that terminal already searches. Only when there is none is a profile edited.
+ */
 function addToPath(bin) {
-  if (windows || (process.env.PATH ?? "").split(":").includes(bin)) return;
+  const launcher = join(bin, "gse");
+  const searched = (process.env.GSE_SHELL_PATH ?? process.env.PATH ?? "").split(":");
+  if (searched.includes(bin)) return;
+  const folders = ["/opt/homebrew/bin", "/usr/local/bin", join(homedir(), ".local", "bin"), join(homedir(), "bin")]
+    .filter((folder) => searched.includes(folder));
+  const taken = (path) => {
+    try {
+      return lstatSync(path).isSymbolicLink() && readlinkSync(path) === launcher ? "ours" : "other";
+    } catch {
+      return null;
+    }
+  };
+  if (folders.some((folder) => taken(join(folder, "gse")) === "ours")) return;
+  for (const folder of folders) {
+    const link = join(folder, "gse");
+    if (taken(link)) {
+      console.log(`Left ${link} alone: something else is called gse there.`);
+      continue;
+    }
+    try {
+      symlinkSync(launcher, link);
+      return console.log(`Linked gse into ${folder}.`);
+    } catch {
+      // Not ours to write to, or not there: try the next.
+    }
+  }
+  // A new Mac: only /usr/local/bin is searched, and it belongs to the system.
+  if (folders.includes("/usr/local/bin") && !taken("/usr/local/bin/gse") && hasTerminal()) {
+    console.log("To put gse on your PATH, macOS asks for your password once (it links /usr/local/bin/gse).");
+    const made = spawnSync("sudo", ["/bin/sh", "-c", 'mkdir -p /usr/local/bin && ln -s "$0" /usr/local/bin/gse', launcher], { stdio: "inherit" });
+    if (made.status === 0) return;
+  }
   const shell = process.env.SHELL ?? "";
   const profile = join(homedir(), shell.endsWith("zsh") ? ".zshrc" : shell.endsWith("bash") ? ".bash_profile" : ".profile");
   const line = `export PATH="${bin}:$PATH"`;
   if (!existsSync(profile) || !readFileSync(profile, "utf8").includes(line)) {
     appendFileSync(profile, `\n# GSE\n${line}\n`);
   }
-  console.log(`Added gse to your PATH in ${profile}. Open a new terminal, or run:\n  ${line}`);
+  console.log(`Could not link gse into a folder on your PATH, so ${profile} was changed. Open a new terminal to use it.`);
 }
 
-/** Adds "GSE Studio" to Applications (macOS) or the Start menu (Windows). */
+function hasTerminal() {
+  try {
+    closeSync(openSync("/dev/tty", "r+"));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Adds "GSE Studio" to Applications. */
 function addStudioApp(version) {
   const entry = join(versions, version, "packages", "cli", "bin", "gse.js");
   const node = process.execPath;
-  if (windows) {
-    const script = join(home, "bin", "gse-studio.vbs");
-    const quote = (value) => value.replaceAll('"', '""');
-    // Started through a script so no console window stays open.
-    writeFileSync(script, `CreateObject("WScript.Shell").Run """${quote(node)}"" ""${quote(entry)}"" studio", 0, False\r\n`);
-    const menu = join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "Microsoft", "Windows", "Start Menu", "Programs");
-    const result = spawnSync("powershell", ["-NoProfile", "-Command",
-      "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:GSE_LINK);$s.TargetPath=$env:GSE_SCRIPT;$s.Save()"],
-      { env: { ...process.env, GSE_LINK: join(menu, "GSE Studio.lnk"), GSE_SCRIPT: script } });
-    return result.status === 0;
-  }
-  if (process.platform !== "darwin") return false;
   const app = join(process.env.GSE_APPS ?? join(homedir(), "Applications"), "GSE Studio.app", "Contents");
   mkdirSync(join(app, "MacOS"), { recursive: true });
-  const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
   // Apps started from Finder get a short PATH, and playing needs npm.
   writeFileSync(join(app, "MacOS", "studio"), `#!/bin/sh\nPATH=${quote(dirname(node))}:$PATH exec ${quote(node)} ${quote(entry)} studio\n`);
   chmodSync(join(app, "MacOS", "studio"), 0o755);
