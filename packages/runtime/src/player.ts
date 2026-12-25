@@ -33,6 +33,8 @@ export interface GameFiles {
    * Studio. By default only while code can be reloaded, so a built game has none.
    */
   debug?: boolean;
+  /** How the view follows the players. `maxZoom` 1 draws one game pixel per view pixel. */
+  camera?: { maxZoom?: number; padding?: number };
   /** Lets players build on the level with Tab. */
   maker?: boolean;
   /** Show a match that runs on a server instead of simulating here. */
@@ -110,7 +112,7 @@ export async function runGame(files: GameFiles) {
   const canvas = files.canvas ?? embedded()?.canvas ?? document.body.appendChild(document.createElement("canvas"));
   const screen = createScreen(canvas, { ...view, pixelArt: true });
   const size = { width: level.width * level.tileSize, height: level.height * level.tileSize };
-  const camera = createCamera({ ...view, bounds: { x: 0, y: 0, ...size }, smoothing: 6 });
+  const camera = createCamera({ ...view, bounds: { x: 0, y: 0, ...size }, smoothing: 6, pixelSnap: true });
   const particles = createEffects();
 
   const store = defaultStore();
@@ -351,7 +353,7 @@ export async function runGame(files: GameFiles) {
   /** Keeps every player's object in view. */
   function frame(dt: number) {
     const shown = world.state.objects.filter((o) => o.player !== null && o.visible);
-    if (shown.length) camera.frame(shown.map((o) => ({ x: o.x + o.w / 2, y: o.y })), 90, dt, 1.4);
+    if (shown.length) camera.frame(shown.map((o) => ({ x: o.x + o.w / 2, y: o.y })), files.camera?.padding ?? 90, dt, files.camera?.maxZoom ?? 1);
     else camera.update(dt);
   }
 

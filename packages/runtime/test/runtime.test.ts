@@ -1,3 +1,4 @@
+import { createCamera } from "../src/camera.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { curve, spriteAnimation, tween } from "../src/anim.ts";
@@ -98,4 +99,12 @@ test("screen scaling keeps the aspect ratio", () => {
 
 test("native features fail clearly outside a GSE window", async () => {
   await assert.rejects(storage.get("x"), NotNativeError);
+});
+
+test("a camera framing one point settles at the largest zoom allowed, on whole pixels", () => {
+  const camera = createCamera({ width: 384, height: 216, smoothing: 6, pixelSnap: true });
+  for (let i = 0; i < 200; i++) camera.frame([{ x: 100.3, y: 50.7 }], 90, 1 / 60);
+  assert.equal(camera.zoom, 1);
+  const corner = camera.toScreen({ x: 0, y: 0 });
+  assert.deepEqual([corner.x % 1, corner.y % 1], [0, 0]);
 });

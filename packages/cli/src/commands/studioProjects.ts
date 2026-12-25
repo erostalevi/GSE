@@ -182,6 +182,8 @@ export async function createProject(name: string, template: string, parent = pro
   await replace("shared/rules.ts", 'worldRules("brawler"', `worldRules("${name}"`);
   // As many players as the level places.
   await replace("src/main.ts", '|| 2,', '|| undefined,');
+  // Pixel art stays at its own size.
+  await replace("src/main.ts", /\n  \/\/ Zooms in a little[^\n]*\n  camera: \{[^\n]*/, "");
   await writeFile(join(target, ".gitignore"), "node_modules/\ndist/\nrelease/\n.gse/\n.env\n");
   await trust(target);
   return target;

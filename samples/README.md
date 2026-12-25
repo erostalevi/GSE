@@ -5,7 +5,7 @@ Small games built with GSE: a level maker for the engine features, two turn base
 | Sample | Mode | Shows |
 |---|---|---|
 | [maker](maker/) | single player | Level editor: sprites, animation, sound, particles, saves, level files, camera and mic |
-| [brawler](brawler/) | local, 2 players | A game made of Studio files: level, fighter, sheets and a `.gse` script |
+| [brawler](brawler/) | local, 2 players | A game made of Studio files: level, sheets, inputs and a `.gse` script |
 | [jokenpo](jokenpo/) | turn | The smallest game: hidden picks with `view` |
 | [truco](truco/) | turn | Cards, hidden hands and a set of legal actions shared by server and client |
 | [platformer](platformer/) | realtime | Prediction, smoothing, mouse aim, dashes and wall jumps |

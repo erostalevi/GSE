@@ -16,6 +16,8 @@ export interface CameraOptions {
   /** Higher follows faster. 0 snaps. */
   smoothing?: number;
   zoom?: number;
+  /** Keeps the camera on whole screen pixels, so pixel art is not resampled while moving. */
+  pixelSnap?: boolean;
 }
 
 /** A 2D camera: follow, limits, zoom and screen shake. */
@@ -36,12 +38,20 @@ export function createCamera(options: CameraOptions) {
     y = b.height <= halfH * 2 ? b.y + b.height / 2 : clamp(y, b.y + halfH, b.y + b.height - halfH);
   };
 
+  /** The centre as drawn and clicked. */
+  const at = () => (options.pixelSnap ? { x: Math.round(x * zoom) / zoom, y: Math.round(y * zoom) / zoom } : { x, y });
+
   const camera = {
     get x() { return x; },
     get y() { return y; },
     get zoom() { return zoom; },
     set zoom(value: number) {
       zoom = Math.max(0.05, value);
+      limit();
+    },
+    /** New limits, e.g. for another level. */
+    setBounds(bounds: CameraOptions["bounds"]) {
+      options.bounds = bounds;
       limit();
     },
     lookAt(point: Point) {
@@ -67,7 +77,10 @@ export function createCamera(options: CameraOptions) {
       const wide = Math.max(...xs) - Math.min(...xs) + padding * 2;
       const tall = Math.max(...ys) - Math.min(...ys) + padding * 2;
       const t = 1 - Math.exp(-(options.smoothing ?? 6) * dt);
-      zoom += (Math.min(maxZoom, options.width / wide, options.height / tall) - zoom) * t;
+      const want = Math.min(maxZoom, options.width / wide, options.height / tall);
+      zoom += (want - zoom) * t;
+      // Arrive, so a whole number stays a whole number.
+      if (Math.abs(want - zoom) < 0.001) zoom = want;
       x += ((Math.max(...xs) + Math.min(...xs)) / 2 - x) * t;
       y += ((Math.max(...ys) + Math.min(...ys)) / 2 - y) * t;
       limit();
@@ -82,19 +95,19 @@ export function createCamera(options: CameraOptions) {
       offset = { x: (Math.random() * 2 - 1) * power, y: (Math.random() * 2 - 1) * power };
     },
     toScreen: (point: Point) => ({
-      x: (point.x - x) * zoom + options.width / 2,
-      y: (point.y - y) * zoom + options.height / 2,
+      x: (point.x - at().x) * zoom + options.width / 2,
+      y: (point.y - at().y) * zoom + options.height / 2,
     }),
     toWorld: (point: Point) => ({
-      x: (point.x - options.width / 2) / zoom + x,
-      y: (point.y - options.height / 2) / zoom + y,
+      x: (point.x - options.width / 2) / zoom + at().x,
+      y: (point.y - options.height / 2) / zoom + at().y,
     }),
     /** Draws the scene in world coordinates. */
     draw(context: CanvasRenderingContext2D, scene: () => void) {
       context.save();
       context.translate(Math.round(options.width / 2 + offset.x), Math.round(options.height / 2 + offset.y));
       context.scale(zoom, zoom);
-      context.translate(-x, -y);
+      context.translate(-at().x, -at().y);
       try {
         scene();
       } finally {

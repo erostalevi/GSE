@@ -309,3 +309,11 @@ code in `runtime/src/system.ts`.
 
 **Risk.** A game that does not pass `hot` in development loses the debug keys; pass
 `debug: true`. **Tests.** `runtime/test/system.test.ts`.
+
+## Camera zoom
+
+**Goal.** Pixel art is drawn at its own size unless a game asks otherwise.
+
+`runGame({ camera: { maxZoom, padding } })`, `maxZoom` 1 by default (it was fixed at 1.4).
+The camera stays on whole pixels. The brawler keeps 1.4. **Risk.** Existing games look more
+zoomed out. **Tests.** A camera case in `runtime/test/runtime.test.ts`.

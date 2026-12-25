@@ -62,6 +62,8 @@ await runGame({
   ...files,
   assets: import.meta.glob("../assets/**/*.{png,jpg,wav,ogg,mp3}", { eager: true, query: "?url", import: "default" }),
   players: Number(query.get("players")) || 2,
+  // Zooms in a little when the fighters are close.
+  camera: { maxZoom: 1.4 },
   // Tab lets players paint and place; only objects marked placeable.
   maker: !remote,
   remote,
