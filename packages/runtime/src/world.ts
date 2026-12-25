@@ -95,6 +95,10 @@ export interface WorldObject {
 export interface WorldState {
   /** The level being played. */
   level: string;
+  /** What scripts did to this level's tiles: hidden layers, and tiles by layer and cell. */
+  tiles: { hidden: string[]; changed: Record<string, Record<number, number>> };
+  /** Changes whenever the level or its tiles do. */
+  tileStamp: string;
   tick: number;
   seed: number;
   nextId: number;
@@ -134,6 +138,16 @@ export interface WorldOptions {
   saved?: Record<string, unknown>;
   onError?: (message: string) => void;
 }
+
+const MAX_CHANGED = 5000;
+
+const hashOf = (value: string) => {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i++) hash = Math.imul(hash ^ value.charCodeAt(i), 16777619);
+  return (hash >>> 0).toString(16);
+};
+
+const freshTiles = (level: Level): WorldState["tiles"] => ({ hidden: level.layers.filter((l) => l.hidden).map((l) => l.name), changed: {} });
 
 /** The type of the hidden object that runs the level's script. */
 export const LEVEL = "$level";
@@ -191,29 +205,53 @@ export function createWorld(options: WorldOptions) {
   };
 
   let map = createTilemap(1, 1, 1);
+  /** The stamp of what `map` was built from. */
   let built = "";
-  /** Makes `name` the current level and builds what collides in it. */
-  function build(name: string) {
-    level = levels[name];
-    built = name;
+  /** The current level's tiles as its file has them, by layer. */
+  let authored = new Map<string, Uint16Array>();
+  let authoredFor: Level | null = null;
+  function cellsOf(name: string): Uint16Array | undefined {
+    if (authoredFor !== level) {
+      authoredFor = level;
+      authored = new Map(level.layers.map((l) => [l.name, parseRows(l.rows, level.width, level.height, l.name)]));
+    }
+    return authored.get(name);
+  }
+  /** A layer's tiles as they are now, or null while it is hidden. */
+  function tilesOf(name: string): Uint16Array | null {
+    const base = cellsOf(name);
+    if (!base || state.tiles.hidden.includes(name)) return null;
+    if (!Object.hasOwn(state.tiles.changed, name)) return base;
+    const cells = base.slice();
+    for (const [at, tile] of Object.entries(state.tiles.changed[name])) cells[Number(at)] = tile;
+    return cells;
+  }
+  /** Set when tiles change, so the work is done once however many did. */
+  let stale = false;
+  /** Builds what collides, if the level or its tiles are not what was built last. */
+  function sync() {
+    if (stale) state.tileStamp = hashOf(JSON.stringify([state.level, state.tiles]));
+    stale = false;
+    if (state.tileStamp === built) return;
+    built = state.tileStamp;
     map = createTilemap(level.width, level.height, level.tileSize);
     for (const layer of level.layers) {
       if (layer.kind !== "solid" && layer.kind !== "oneway") continue;
-      const cells = parseRows(layer.rows, level.width, level.height, layer.name);
-      cells.forEach((tile, i) => {
+      tilesOf(layer.name)?.forEach((tile, i) => {
         if (tile) map.set(i % level.width, Math.floor(i / level.width), layer.kind === "solid" ? 1 : 2);
       });
     }
   }
-  build(first);
   /** Asked for by a script; taken up at the end of the step, never in the middle of one. */
   let travel: { level: string; spawn?: string } | null = null;
   const kind = (tile: number): TileKind => (tile === 1 ? "solid" : tile === 2 ? "oneway" : "empty");
 
   let state: WorldState = {
-    level: first, tick: 0, seed: (options.seed ?? 1) % 2147483647 || 1, nextId: 1, freeze: 0, ended: false, hud: {}, started: false,
+    level: first, tiles: freshTiles(level), tileStamp: "", tick: 0, seed: (options.seed ?? 1) % 2147483647 || 1, nextId: 1, freeze: 0, ended: false, hud: {}, started: false,
     objects: [], shared: structuredClone(options.saved ?? {}), timers: [], previous: {},
   };
+  stale = true;
+  sync();
   let output: Output[] = [];
   let inputs: Record<number, PlayerInput> = {};
   let queue: (() => void)[] = [];
@@ -308,6 +346,9 @@ export function createWorld(options: WorldOptions) {
     output.push({ kind: kindOf, name: String(name), x: from?.x ?? 0, y: from?.y ?? 0 });
   };
 
+  const cell = (column: number, row: number) =>
+    Number.isInteger(column) && Number.isInteger(row) && column >= 0 && row >= 0 && column < level.width && row < level.height ? row * level.width + column : -1;
+
   const builtins = (script: string) => ({
     level: {
       get name() { return state.level; },
@@ -325,6 +366,41 @@ export function createWorld(options: WorldOptions) {
         return found ? handle(found) : null;
       },
       all: (type?: string) => state.objects.filter((o) => o.type !== LEVEL && (!type || o.type === type)).map(handle),
+      /** Draws a layer and lets it collide, or neither. */
+      showLayer: (name: string, shown = true) => {
+        if (!cellsOf(String(name))) return void complain(`${script}: there is no layer called "${name}"`);
+        const hidden = state.tiles.hidden.filter((n) => n !== name);
+        if (!shown) hidden.push(String(name));
+        state.tiles.hidden = hidden.sort();
+        stale = true;
+      },
+      /** Changes one tile; 0 empties it. */
+      setTile: (name: string, column: number, row: number, tile: number) => {
+        const base = cellsOf(String(name));
+        const at = cell(column, row);
+        const most = sheets[level.tileset]?.frames.length ?? 0xffff;
+        if (!base || at < 0 || name === "__proto__" || !Number.isInteger(tile) || tile < 0 || tile > most) {
+          return void complain(`${script}: there is no such tile to set in "${name}"`);
+        }
+        const changed = Object.hasOwn(state.tiles.changed, name) ? state.tiles.changed[name] : {};
+        if (tile === base[at]) delete changed[at];
+        else {
+          const total = () => Object.values(state.tiles.changed).reduce((n, c) => n + Object.keys(c).length, 0);
+          if (!Object.hasOwn(changed, at) && total() >= MAX_CHANGED) return void complain(`${script}: too many changed tiles`);
+          changed[at] = tile;
+        }
+        if (Object.keys(changed).length) state.tiles.changed[name] = changed;
+        else delete state.tiles.changed[name];
+        stale = true;
+      },
+      /** The tile there now, hidden layer or not; 0 when empty. */
+      tileAt: (name: string, column: number, row: number) => {
+        const base = cellsOf(String(name));
+        const at = cell(column, row);
+        if (!base || at < 0) return 0;
+        const changed = Object.hasOwn(state.tiles.changed, name) ? state.tiles.changed[name] : undefined;
+        return changed?.[at] ?? base[at];
+      },
       /** Marks the game as over, so players may start again. */
       end: () => void (state.ended = true),
       spawn: (type: string, x: number, y: number) => {
@@ -556,8 +632,10 @@ export function createWorld(options: WorldOptions) {
   /** Moves to another level: players come along, what belonged to the old one is left. */
   function arrive(to: { level: string; spawn?: string }) {
     const players = state.objects.filter((o) => o.player !== null);
-    build(to.level);
+    level = levels[to.level];
     state.level = to.level;
+    state.tiles = freshTiles(level);
+    stale = true;
     state.objects = players;
     state.timers = [];
     state.hud = {};
@@ -574,6 +652,7 @@ export function createWorld(options: WorldOptions) {
     drain();
     for (const object of added) if (state.objects.includes(object)) dispatch(object, "onStart");
     drain();
+    sync();
   }
 
   /** The body of an object, and the named boxes of the frame it shows. */
@@ -751,6 +830,7 @@ export function createWorld(options: WorldOptions) {
       }
       dispatch(object, "onTick");
     }
+    sync();
     for (const object of [...state.objects]) physics(object);
     touches();
     tagged();
@@ -763,6 +843,7 @@ export function createWorld(options: WorldOptions) {
       travel = null;
       arrive(to);
     }
+    sync();
     state.previous = structuredClone(players);
     state.tick++;
     return output;
@@ -775,6 +856,8 @@ export function createWorld(options: WorldOptions) {
     },
     step,
     boxes: boxesOf,
+    /** A layer's tiles as they are now, or null while hidden. For drawing. */
+    tiles: tilesOf,
     get state() {
       return state;
     },
@@ -786,7 +869,9 @@ export function createWorld(options: WorldOptions) {
       state = structuredClone(saved);
       queue = [];
       travel = null;
-      if (state.level !== built) build(Object.hasOwn(levels, state.level) ? state.level : first);
+      level = levels[Object.hasOwn(levels, state.level) ? state.level : first];
+      stale = false;
+      sync();
     },
     /** Changes a `@tunable` value while running. */
     tune(script: string, name: string, value: unknown) {

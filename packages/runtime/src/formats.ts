@@ -55,6 +55,8 @@ export interface Layer {
   kind: "background" | "solid" | "oneway" | "decor";
   /** One line per row, comma separated. 0 is empty, otherwise a tileset frame plus one. */
   rows: string[];
+  /** Neither drawn nor solid until a script shows it: `level.showLayer`. */
+  hidden?: boolean;
 }
 
 export interface Spawn {
@@ -245,7 +247,7 @@ export function parseLevel(v: unknown, where = "level"): Level {
     if (kind !== "background" && kind !== "solid" && kind !== "oneway" && kind !== "decor") fail(at, "unknown layer kind");
     const rows = list(layer.rows, at, height) as string[];
     parseRows(rows, width, height, at);
-    return { name: text(layer.name, at), kind: kind as Layer["kind"], rows };
+    return { name: text(layer.name, at), kind: kind as Layer["kind"], rows, ...(layer.hidden === true && { hidden: true }) };
   });
   const ids = new Set<string>();
   const objects = list(d.objects ?? [], `${where}.objects`, 2000).map((o, n) => {

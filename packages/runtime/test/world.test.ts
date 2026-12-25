@@ -277,3 +277,39 @@ function onTouch(other) { if (other.player === null) return; visits++; trips++; 
   for (let i = 0; i < 40; i++) other.step();
   assert.equal(other.state.objects[0].ground, true);
 });
+
+test("showLayer and setTile change what collides, and a snapshot brings it back", async () => {
+  const bell = await script("objects/hero", `
+function onTick() {
+  if (pressed("a")) level.showLayer("high", true);
+  if (pressed("b")) { level.showLayer("high", false); level.setTile("ground", 6, 8, 0); level.setTile("ground", 7, 8, 0); level.setTile("ground", 6, 9, 0); level.setTile("ground", 7, 9, 0); }
+  if (pressed("use")) { level.setTile("ground", 99, 0, 1); level.showLayer("none"); hud("t", level.tileAt("ground", 6, 8)); }
+}`);
+  const base = level();
+  const high = { name: "high", kind: "solid" as const, hidden: true, rows: [...Array(6).fill(row(0)), row(1), ...Array(3).fill(row(0))] };
+  const errors: string[] = [];
+  const world = createWorld({ level: { ...base, layers: [...base.layers, high] }, types: { ...types, hero: { ...types.hero, code: "objects/hero" } }, scripts: { "objects/hero": bell }, players: 1, onError: (m) => errors.push(m) });
+  const run = (buttons: Record<string, boolean> = {}, ticks = 1) => {
+    for (let i = 0; i < ticks; i++) world.step({ 0: { buttons } });
+  };
+  const me = () => world.state.objects[0];
+  me().y = 20;
+  run({}, 40);
+  assert.equal(me().y, 112, "the hidden layer is not there");
+  const low = world.snapshot();
+  me().y = 40;
+  run({ a: true });
+  run({}, 40);
+  assert.equal(me().y, 96 - 16, "it is now");
+  run({ use: true });
+  assert.equal(world.state.hud.t.text, "1");
+  assert.equal(errors.length, 2);
+  run({ b: true });
+  me().x = 100;
+  run({}, 60);
+  assert.ok(me().y > 128 - 16, "and the floor is gone where tiles were emptied");
+  assert.equal(world.tiles("high"), null);
+  world.restore(low);
+  run({}, 5);
+  assert.equal(me().y, 112);
+});

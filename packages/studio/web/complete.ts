@@ -9,7 +9,7 @@ const list = (type: string, text: string): Completion[] =>
 
 const MEMBERS: Record<string, Completion[]> = {
   self: list("property", "x: position|y: position|vx: speed|vy: speed|w: width|h: height|facing: 1 or -1|ground: on the ground|visible|player: number or null|props|clip: animation|gravity: scale|drop: fall through one way tiles|tint: color|id|type|play: (clip)|destroy: ()|send: (name, ...args)"),
-  level: list("property", "width|height|spawns|get: (id)|all: (type?)|end: ()|spawn: (type, x, y)"),
+  level: list("property", "name|width|height|spawns|go: (level, spawn?)|showLayer: (layer, shown)|setTile: (layer, column, row, tile)|tileAt: (layer, column, row)|get: (id)|all: (type?)|end: ()|spawn: (type, x, y)"),
   pointer: list("property", "x|y|down"),
 };
 

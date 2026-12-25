@@ -337,3 +337,16 @@ and `onStart` run before it is first drawn.
 - All players are in one level. `WorldOptions` takes `levels` and `start`; `level` alone still works.
 
 **Risk.** Every level's pictures and sounds load at the start. **Tests.** `world.test.ts`.
+
+## Tiles that change during play
+
+**Goal.** A script can raise a tide, open a door or break a wall.
+
+`level.showLayer(name, shown)`, `level.setTile(layer, column, row, tile)` (0 empties) and
+`level.tileAt(layer, column, row)`. A layer may start hidden (Studio: select the layer,
+"starts hidden"). The changes are world state: rewind and online play carry them, and
+leaving the level forgets them (keep a saved value and apply it in `onLoad`).
+
+**Limits.** 5000 changed tiles per level; unknown layers, cells and tiles are reported. A
+body inside a tile that appears is not pushed out; the script must move it. **Tests.**
+`world.test.ts`.

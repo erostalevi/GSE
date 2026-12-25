@@ -209,12 +209,15 @@ export async function runGame(files: GameFiles) {
 
   /** Draws and sounds like the level the world is in now. */
   function follows() {
-    if (world.state.level === shown || !boards[world.state.level]) return;
+    if (world.state.level === shown || !boards[world.state.level]) {
+      if (world.state.tileStamp !== stamp) drawLayers();
+      return;
+    }
     shown = world.state.level;
     level = levels[shown];
     board = boards[shown];
     size = sizeOf(level);
-    layers = drawLayers();
+    redraw();
     camera.setBounds({ x: 0, y: 0, ...size });
     // Arrive looking at the players, not travelling across the level to them.
     frame(10);
@@ -271,8 +274,8 @@ export async function runGame(files: GameFiles) {
 
   const change = (next: Level) => {
     board = boards[shown] = next;
-    layers = drawLayers();
     restart();
+    redraw();
     void store.set(madeKey(shown), toPlayerLevel(board)).catch(() => (notice = "Not saved"));
   };
   const keep = () => {
@@ -407,6 +410,7 @@ export async function runGame(files: GameFiles) {
       drawing = null;
       notice = "";
       restart();
+      redraw();
     }
     if (building) {
       build(dt);
@@ -463,22 +467,35 @@ export async function runGame(files: GameFiles) {
     context.restore();
   }
 
-  // Tiles do not move, so draw each layer once, and again when a player changes them.
-  const drawLayers = () => board.layers.map((layer) => {
+  // Tiles seldom change, so each layer is drawn once, and again only when it does.
+  const drawLayer = (cells: Uint16Array | null) => {
     const sheet = sheets[level.tileset];
     const picture = document.createElement("canvas");
     picture.width = size.width;
     picture.height = size.height;
     const context = picture.getContext("2d")!;
-    parseRows(layer.rows, level.width, level.height, layer.name).forEach((tile, i) => {
+    cells?.forEach((tile, i) => {
       const frame = tile ? sheet?.frames[tile - 1] : undefined;
       const image = frame && images.get(sheet.images[frame.i]);
       if (!frame || !image) return;
       context.drawImage(image, frame.x, frame.y, frame.w, frame.h, (i % level.width) * level.tileSize, Math.floor(i / level.width) * level.tileSize, level.tileSize, level.tileSize);
     });
     return picture;
-  });
-  let layers = drawLayers();
+  };
+  let layers: HTMLCanvasElement[] = [];
+  let keys: string[] = [];
+  let stamp = "";
+  function drawLayers() {
+    const { tiles } = world.state;
+    stamp = world.state.tileStamp;
+    const next = board.layers.map((layer) => JSON.stringify([building, tiles.hidden.includes(layer.name), tiles.changed[layer.name]]));
+    // While building, every layer shows as the board has it, hidden ones too.
+    layers = board.layers.map((layer, i) => (next[i] === keys[i] ? layers[i] : drawLayer(building ? parseRows(layer.rows, level.width, level.height, layer.name) : world.tiles(layer.name))));
+    keys = next;
+  }
+  /** The board itself changed, so nothing drawn before can be kept. */
+  const redraw = () => ((keys = []), drawLayers());
+  redraw();
 
   function drawObject(object: WorldObject) {
     // The level's own script runs on an object with nothing to draw.

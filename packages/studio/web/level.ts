@@ -489,6 +489,11 @@ export function levelView(target: App): View {
         choose("music", level.music ?? "", ["", ...app.project.overview.files.filter((f) => /\.(ogg|mp3|wav)$/.test(f))], (v) => void editLevel(app, (l) => (v ? (l.music = v) : delete l.music))),
         field("gravity", level.gravity ?? 900, (v) => void editLevel(app, (l) => (l.gravity = v)), { min: -10000, max: 10000 }),
         h("button", { class: "outline", onClick: () => void addLevelScript() }, level.code ? "Open level script" : "Add level script")),
+      ...(layer >= 0 ? [section(`Layer: ${level.layers[layer].name}`, null,
+        field("starts hidden", !!level.layers[layer].hidden, (v: boolean) => void editLevel(app, (at) => {
+          if (v) at.layers[layer].hidden = true;
+          else delete at.layers[layer].hidden;
+        })))] : []),
       ...(level.spawns.length ? [section("Spawns", null, level.spawns.map((spawn, n) =>
         field(`p${n + 1} name`, spawn.name ?? "", (v: string) => void editLevel(app, (at) => {
           // Only names the file format accepts.
