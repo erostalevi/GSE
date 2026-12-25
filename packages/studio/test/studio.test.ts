@@ -149,3 +149,17 @@ test("songs export sound and MIDI files only", async () => {
   await assert.rejects(project.exportFile("song", "tune", "a.png", Buffer.from("x")), /not a name/);
   await assert.rejects(project.exportFile("song", "none", "a.mid", Buffer.from("x")), /no such song/);
 });
+
+test("opening a project deletes cels nothing uses, and nothing else", async () => {
+  const project = await openProject(await copy());
+  const png = Buffer.alloc(24);
+  png.writeUInt32BE(0x89504e47, 0);
+  png.writeUInt32BE(8, 16);
+  png.writeUInt32BE(8, 20);
+  for (const path of ["art/p/used.png", "art/p/old.png", "art/broken/kept.png", "art/nobody/kept.png"]) await project.write(path, png);
+  await project.write("art/p.art.json", JSON.stringify({ format: 1, kind: "raster", width: 8, height: 8, layers: { l: {} }, layerOrder: ["l"], frames: { f: { cels: { l: { image: "art/p/used.png" } } } }, frameOrder: ["f"] }));
+  await assert.rejects(project.write("art/broken.art.json", "{"));
+  assert.equal(await project.prune(), 1);
+  const left = (await project.files()).filter((f) => f.endsWith(".png") && f.startsWith("art/"));
+  assert.deepEqual(left, ["art/broken/kept.png", "art/nobody/kept.png", "art/p/used.png"]);
+});

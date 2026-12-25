@@ -11,7 +11,7 @@ import { ask, field, h, item, menu, plus, section, toast } from "./core.ts";
 import { cel, flatten } from "./raster.ts";
 import { chosen, clip, clipsSection, editSheet, frameIndex, sheet, spliceFrames } from "./selection.ts";
 
-const TOOLS = { KeyB: "brush", KeyN: "pencil", KeyE: "eraser", KeyL: "line", KeyR: "rect", KeyG: "fill", KeyI: "pick" } as const;
+const TOOLS = { KeyB: "brush", KeyN: "pencil", KeyE: "eraser", KeyL: "line", KeyR: "rect", KeyG: "fill", KeyI: "pick", KeyV: "select" } as const;
 type Tool = (typeof TOOLS)[keyof typeof TOOLS];
 
 let app: App;
@@ -24,6 +24,9 @@ let layer = "";
 const view = { zoom: 0, panX: 0, panY: 0, onion: false, mirrorX: false, mirrorY: false };
 let fitted = "";
 const STRIP = 118;
+/** A rectangle of the layer, and how far it has been dragged. */
+let area: { x: number; y: number; w: number; h: number } | null = null;
+let dragging: { from: [number, number]; dx: number; dy: number; moving: boolean } | null = null;
 
 const canvas = h("canvas", { class: "fill", "aria-label": "Painting" });
 /** The layer being painted, what is below and above it, and the stroke in progress. */
@@ -68,12 +71,14 @@ async function hold() {
     return target;
   };
   const at = source.layerOrder.indexOf(layer);
+  area = null;
   held = { key, path, work, below: await part(source.layerOrder.slice(0, at)), above: await part(source.layerOrder.slice(at + 1)), rest };
   paintScreen();
 }
 
 /** The painted layer with the stroke in progress on it. */
 function current(): HTMLCanvasElement {
+  if (area && dragging?.moving) return moved(area, dragging.dx, dragging.dy);
   if (!stroke) return held!.work;
   const out = h("canvas", { width: held!.work.width, height: held!.work.height });
   const context = out.getContext("2d")!;
@@ -82,6 +87,24 @@ function current(): HTMLCanvasElement {
   context.globalCompositeOperation = stroke.erase ? "destination-out" : "source-over";
   context.drawImage(stroke.pixels, 0, 0);
   return out;
+}
+
+/** The layer with the selected pixels taken elsewhere, or dropped when `dx` is null. */
+function moved(of: NonNullable<typeof area>, dx: number | null, dy = 0): HTMLCanvasElement {
+  const out = h("canvas", { width: held!.work.width, height: held!.work.height });
+  const context = out.getContext("2d")!;
+  context.drawImage(held!.work, 0, 0);
+  context.clearRect(of.x, of.y, of.w, of.h);
+  if (dx !== null) context.drawImage(held!.work, of.x, of.y, of.w, of.h, of.x + dx, of.y + dy, of.w, of.h);
+  return out;
+}
+
+function keepLayer(picture: HTMLCanvasElement) {
+  const context = held!.work.getContext("2d")!;
+  context.clearRect(0, 0, held!.work.width, held!.work.height);
+  context.drawImage(picture, 0, 0);
+  paintScreen();
+  save();
 }
 
 const origin = (source: RasterArt): [number, number] => [
@@ -123,6 +146,12 @@ function paintScreen() {
   context.drawImage(held.below, left, top, w, ht);
   if (!source.layers[layer].hidden) context.drawImage(current(), left, top, w, ht);
   context.drawImage(held.above, left, top, w, ht);
+  if (area) {
+    context.setLineDash([6, 4]);
+    context.strokeStyle = "#ffb03a";
+    context.strokeRect(left + (area.x + (dragging?.moving ? dragging.dx : 0)) * view.zoom, top + (area.y + (dragging?.moving ? dragging.dy : 0)) * view.zoom, area.w * view.zoom, area.h * view.zoom);
+    context.setLineDash([]);
+  }
   context.strokeStyle = "#3a3a4e";
   context.strokeRect(left - 0.5, top - 0.5, w + 1, ht + 1);
 }
@@ -246,6 +275,12 @@ canvas.addEventListener("pointerdown", (event) => {
     return;
   }
   if (app.project.overview.guest?.readOnly) return;
+  if (tool === "select") {
+    const inside = !!area && point[0] >= area.x && point[0] < area.x + area.w && point[1] >= area.y && point[1] < area.y + area.h;
+    dragging = { from: point, dx: 0, dy: 0, moving: inside };
+    if (!inside) area = null;
+    return paintScreen();
+  }
   if (art().layers[layer].hidden) return toast("That layer is hidden", true);
   if (tool === "fill") {
     floodFill(held.work, point);
@@ -261,12 +296,32 @@ canvas.addEventListener("pointermove", (event) => {
     [view.panX, view.panY] = [event.clientX - panning[0], event.clientY - panning[1]];
     return paintScreen();
   }
+  if (dragging) {
+    const to = at(event);
+    if (dragging.moving) [dragging.dx, dragging.dy] = [Math.round(to[0] - dragging.from[0]), Math.round(to[1] - dragging.from[1])];
+    else {
+      const { width, height } = held!.work;
+      const clamp = (n: number, most: number) => Math.max(0, Math.min(most, Math.round(n)));
+      const [x0, x1] = [clamp(dragging.from[0], width), clamp(to[0], width)].sort((a, b) => a - b);
+      const [y0, y1] = [clamp(dragging.from[1], height), clamp(to[1], height)].sort((a, b) => a - b);
+      area = x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+    }
+    return paintScreen();
+  }
   if (!stroke) return;
   drag(at(event), event.shiftKey);
   paintScreen();
 });
 function release() {
   panning = null;
+  if (dragging && held) {
+    const { moving, dx, dy } = dragging;
+    dragging = null;
+    if (!moving || !area || (!dx && !dy)) return paintScreen();
+    const picture = moved(area, dx, dy);
+    area = { ...area, x: area.x + dx, y: area.y + dy };
+    return keepLayer(picture);
+  }
   if (!stroke || !held) return;
   const merged = current();
   stroke = null;
@@ -291,7 +346,9 @@ export function paintKey(target: App, event: KeyboardEvent) {
   if (event.metaKey || event.ctrlKey) return;
   const next = TOOLS[event.code as keyof typeof TOOLS];
   const count = clip(app)?.frames.length ?? 1;
-  if (next) tool = next;
+  if (area && held && (event.code === "Delete" || event.code === "Backspace") && !app.project.overview.guest?.readOnly) return (event.preventDefault(), keepLayer(moved(area, null)));
+  if (event.code === "Escape") return ((area = null), paintScreen());
+  if (next) (tool = next), next !== "select" && (area = null);
   else if (event.code === "BracketLeft" || event.code === "BracketRight") chosen.position = (chosen.position + (event.code === "BracketLeft" ? count - 1 : 1)) % count;
   else return;
   event.preventDefault();
@@ -418,7 +475,7 @@ export function paintView(target: App, left: Node[]): View {
         field("scale", data.scale ?? 1, (v: number) => void editSheet(app, (s) => (v === 1 ? delete s.scale : (s.scale = Math.min(64, Math.max(0.05, v))))), { min: 0.05, max: 64 }),
         field("smooth", !!data.smooth, (v: boolean) => void editSheet(app, (s) => (v ? (s.smooth = true) : delete s.smooth)))),
     ],
-    status: [`frame ${chosen.position + 1}/${clip(app)?.frames.length ?? 1} · ${source.width}×${source.height}`, "B N E L R G I · [ ] frame · alt picks · shift fills a rect"],
+    status: [`frame ${chosen.position + 1}/${clip(app)?.frames.length ?? 1} · ${source.width}×${source.height}`, "B N E L R G I V · [ ] frame · alt picks · shift fills a rect · V: drag a box, drag it to move, ⌫ clears"],
     stage: true,
   };
 }

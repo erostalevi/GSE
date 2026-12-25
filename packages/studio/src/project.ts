@@ -339,7 +339,28 @@ export async function openProject(root: string, around: Around = (_, change) => 
     return path;
   }
 
-  return { root: base, check, read, write, remove, files, overview, addObjectCode, tune, exportFile };
+  /**
+   * Deletes painted cels no frame uses any more. Every stroke writes a new file, so this
+   * runs when a project is opened, when no undo can still want one. History keeps them.
+   */
+  async function prune(): Promise<number> {
+    let removed = 0;
+    for (const path of await files()) {
+      const name = /^art\/([^/]+)\/[^/]+\.png$/.exec(path)?.[1];
+      if (name === undefined) continue;
+      try {
+        const art = parseDrawing(JSON.parse((await read(`art/${name}.art.json`)).toString("utf8")), `art/${name}.art.json`);
+        if (art.kind !== "raster" || Object.values(art.frames).some((f) => Object.values(f.cels).some((c) => c.image === path))) continue;
+      } catch {
+        continue; // Without a readable drawing nothing can be called unused.
+      }
+      await remove(path);
+      removed++;
+    }
+    return removed;
+  }
+
+  return { root: base, check, prune, read, write, remove, files, overview, addObjectCode, tune, exportFile };
 }
 
 export type Project = Awaited<ReturnType<typeof openProject>>;

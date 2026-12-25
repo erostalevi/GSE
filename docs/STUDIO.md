@@ -568,3 +568,10 @@ Add `exports/` to the project's `.gitignore` if you use Git yourself.
 **Tests.** `studio.test.ts` (export path), `art.test.ts` (two people's edits merge or clash,
 PNG conversion). By hand in a browser: whole sheet, strip, 2x frame, converting a PNG.
 Not tried: a guest session end to end.
+
+## Painting: selection and unused cels
+
+`V` drags a box on the layer; drag inside it to move those pixels, `⌫` clears them.
+Opening a project deletes cel files under `art/<name>/` that the drawing no longer uses
+(`project.prune`), when no undo can still want them; Git history keeps them. A drawing that
+is missing or unreadable loses nothing. Tested in `studio.test.ts` and by hand.

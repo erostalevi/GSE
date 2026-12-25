@@ -333,6 +333,7 @@ const SCREENS = ["Level", "Sprites", "Characters", "Sounds", "Code", "Play"];
 export async function startStudio(options: StudioOptions) {
   const { edit } = options;
   const project = await openProject(options.root, edit && ((path, change) => edit(project.root, path, change)));
+  await project.prune().catch((error: Error) => console.error(`studio: old cels were not deleted: ${error.message}`));
   const history = options.history
     ? await openHistory(project.root, options.history, project.files).catch((error: Error) => (console.error(`studio: no history: ${error.message}`), null))
     : null;
