@@ -4,6 +4,7 @@
  * fixed steps, keeps everything in one plain `state`, and never touches the DOM, so it can
  * be paused, rewound, replayed and tested.
  */
+import { SLOT_NAME } from "./progress.ts";
 import { parseRows, type BoxTuple, type Level, type ObjectType, type PlacedObject, type Sheet } from "./formats.ts";
 import { createTilemap, moveAndCollide, type TileKind } from "./tilemap.ts";
 
@@ -97,6 +98,8 @@ export interface WorldState {
   level: string;
   /** What scripts did to this level's tiles: hidden layers, and tiles by layer and cell. */
   tiles: { hidden: string[]; changed: Record<string, Record<number, number>> };
+  /** Where the game resumes next launch, as a script last set it. */
+  checkpoint: { level: string; spawn?: string } | null;
   /** Changes whenever the level or its tiles do. */
   tileStamp: string;
   tick: number;
@@ -115,7 +118,8 @@ export interface WorldState {
 
 /** Something to hear or see; rules never depend on these. */
 export interface Output {
-  kind: "sound" | "effect" | "shake" | "event";
+  /** "save" asks whoever runs the world to read or write storage. */
+  kind: "sound" | "effect" | "shake" | "event" | "save";
   name: string;
   x: number;
   y: number;
@@ -136,6 +140,10 @@ export interface WorldOptions {
   players?: number;
   seed?: number;
   saved?: Record<string, unknown>;
+  /** From the save: in its level, players appear at its spawn. */
+  checkpoint?: WorldState["checkpoint"];
+  /** The save slot in use. */
+  slot?: string;
   onError?: (message: string) => void;
 }
 
@@ -247,7 +255,7 @@ export function createWorld(options: WorldOptions) {
   const kind = (tile: number): TileKind => (tile === 1 ? "solid" : tile === 2 ? "oneway" : "empty");
 
   let state: WorldState = {
-    level: first, tiles: freshTiles(level), tileStamp: "", tick: 0, seed: (options.seed ?? 1) % 2147483647 || 1, nextId: 1, freeze: 0, ended: false, hud: {}, started: false,
+    level: first, checkpoint: options.checkpoint ?? null, tiles: freshTiles(level), tileStamp: "", tick: 0, seed: (options.seed ?? 1) % 2147483647 || 1, nextId: 1, freeze: 0, ended: false, hud: {}, started: false,
     objects: [], shared: structuredClone(options.saved ?? {}), timers: [], previous: {},
   };
   stale = true;
@@ -349,6 +357,11 @@ export function createWorld(options: WorldOptions) {
   const cell = (column: number, row: number) =>
     Number.isInteger(column) && Number.isInteger(row) && column >= 0 && row >= 0 && column < level.width && row < level.height ? row * level.width + column : -1;
 
+  const request = (name: "use" | "erase", slot: string) => {
+    if (!SLOT_NAME.test(String(slot))) return complain(`not a save slot name: ${slot}`);
+    output.push({ kind: "save", name, x: 0, y: 0, data: String(slot) });
+  };
+
   const builtins = (script: string) => ({
     level: {
       get name() { return state.level; },
@@ -366,6 +379,18 @@ export function createWorld(options: WorldOptions) {
         return found ? handle(found) : null;
       },
       all: (type?: string) => state.objects.filter((o) => o.type !== LEVEL && (!type || o.type === type)).map(handle),
+      /** The game resumes here: this level, at this spawn. */
+      checkpoint: (spawn?: string) => {
+        if (spawn !== undefined && !level.spawns.some((s) => s.name === spawn)) return void complain(`${script}: there is no spawn called "${spawn}"`);
+        state.checkpoint = { level: state.level, ...(spawn !== undefined && { spawn }) };
+        output.push({ kind: "save", name: "checkpoint", x: 0, y: 0 });
+      },
+      save: {
+        get slot() { return options.slot ?? "main"; },
+        /** Changes to another save and starts from it. */
+        use: (slot: string) => request("use", slot),
+        erase: (slot: string) => request("erase", slot),
+      },
       /** Draws a layer and lets it collide, or neither. */
       showLayer: (name: string, shown = true) => {
         if (!cellsOf(String(name))) return void complain(`${script}: there is no layer called "${name}"`);
@@ -626,7 +651,8 @@ export function createWorld(options: WorldOptions) {
     ?? Object.keys(types).find((name) => types[name].player);
   const playerType = placedPlayers[0]?.type ?? anyPlayerType;
   for (let player = 0; player < (options.players ?? Math.max(placedPlayers.length, 1)) && playerType; player++) {
-    create(placedPlayers[player] ?? { id: `player-${player + 1}`, type: playerType, ...spawnPoint(player) }, player);
+    const spot = options.checkpoint?.level === first && options.checkpoint.spawn ? spawnPoint(player, options.checkpoint.spawn) : null;
+    create({ ...(placedPlayers[player] ?? { id: `player-${player + 1}`, type: playerType, ...spawnPoint(player) }), ...spot }, player);
   }
 
   /** Moves to another level: players come along, what belonged to the old one is left. */

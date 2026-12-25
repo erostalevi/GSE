@@ -98,7 +98,8 @@ export function worldRules(id: string, files: Pick<GameFiles, "json" | "scripts"
       for (const [playerId, seat] of Object.entries(state.seats)) {
         inputs[seat] = { buttons: fromBits(actions, (state.held[playerId] ?? 0) | (state.tapped[playerId] ?? 0)), pointer: state.pointers[playerId] };
       }
-      for (const output of world.step(inputs)) context?.emit("output", output);
+      // Saving is each device's own affair.
+      for (const output of world.step(inputs)) if (output.kind !== "save") context?.emit("output", output);
       state.tapped = {};
       state.world = plain(world.snapshot());
     },

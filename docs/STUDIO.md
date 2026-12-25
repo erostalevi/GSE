@@ -350,3 +350,26 @@ leaving the level forgets them (keep a saved value and apply it in `onLoad`).
 **Limits.** 5000 changed tiles per level; unknown layers, cells and tiles are reported. A
 body inside a tile that appears is not pushed out; the script must move it. **Tests.**
 `world.test.ts`.
+
+## Saves
+
+**Goal.** A game resumes where the player was.
+
+`level.checkpoint(spawn?)` records this level and spawn. `level.save.slot`,
+`level.save.use(slot)` and `level.save.erase(slot)` handle other slots (erasing the one in use
+starts over). `@saved` values are written when they change, at most every 2 s, and on a
+checkpoint, a level change and when the window is put away. Nothing is written online,
+while rewound or while building.
+
+```mermaid
+flowchart LR
+  script -->|level.checkpoint| world -->|"save" output| player --> progress.ts --> createSaves --> disk[(app storage)]
+```
+
+**Decisions.** `runtime/src/progress.ts` uses the existing `createSaves` (version 1) and reads
+the old `gse:state` once. A save is checked on load: damaged ones start fresh; if the level or
+spawn is gone the values are kept and the game starts at the beginning; a newer version is
+never overwritten. At most 10 slots. Saves are plain files a player can edit, not protected.
+
+**Risk.** Closing a window may not report "hidden" in every webview, so up to 2 s of values
+can be lost; a checkpoint is written at once. **Tests.** `progress.test.ts`, `world.test.ts`.

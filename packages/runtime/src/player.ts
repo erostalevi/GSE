@@ -9,6 +9,7 @@ import { exportFile, importFile } from "./files.ts";
 import { actionsOf, DEFAULT_INPUT, tagColor, parseEffects, parseInput, parseLevel, parseObjectType, parseRows, parseSheet, type Level, type Sheet } from "./formats.ts";
 import { createEffects } from "./fx.ts";
 import { createInput } from "./input.ts";
+import { createProgress, SLOT_NAME, type Progress } from "./progress.ts";
 import { createLoop } from "./loop.ts";
 import { toBits, type Remote } from "./online.ts";
 import { applyPlayerLevel, toPlayerLevel, MAX_OBJECTS } from "./maker.ts";
@@ -46,6 +47,7 @@ export interface GameFiles {
 
 const HISTORY = TICKS * 10;
 const STASH = "gse:state";
+const SLOT_KEY = "gse:slot";
 
 /** "../levels/arena.level.json" with folder "levels" gives "arena". */
 export function byName<T>(files: Record<string, unknown>, folder: string, suffix: string, parse: (v: unknown, where: string) => T) {
@@ -74,7 +76,14 @@ export async function runGame(files: GameFiles) {
   const effectFiles = byName(files.json, "fx", "fx", parseEffects);
   const fx = { sounds: Object.assign({}, ...Object.values(effectFiles).map((f) => f.sounds)), effects: Object.assign({}, ...Object.values(effectFiles).map((f) => f.effects)) } as ReturnType<typeof parseEffects>;
 
-  const levelName = levels[query.get("level") ?? ""] ? query.get("level")! : files.start;
+  const store = defaultStore();
+  const progress = createProgress({ store, levels, report: fail });
+  const kept = await store.get(SLOT_KEY).catch(() => null);
+  let slot = typeof kept === "string" && SLOT_NAME.test(kept) ? kept : "main";
+  // Online, the world belongs to the server: this device's progress is left alone.
+  let loaded: Progress = files.remote ? { values: {} } : await progress.load(slot);
+  const asked = levels[query.get("level") ?? ""] ? query.get("level")! : null;
+  let levelName = asked ?? loaded.level ?? files.start;
   // The level on screen; scripts may move the game to another.
   let level = levels[levelName];
   let shown = levelName;
@@ -118,8 +127,8 @@ export async function runGame(files: GameFiles) {
   const camera = createCamera({ ...view, bounds: { x: 0, y: 0, ...size }, smoothing: 6, pixelSnap: true });
   const particles = createEffects();
 
-  const store = defaultStore();
-  const saved = ((await store.get(STASH).catch(() => null)) ?? {}) as Record<string, unknown>;
+  const saved = { ...loaded.values };
+  let checkpoint: WorldState["checkpoint"] = loaded.level ? { level: loaded.level, spawn: loaded.spawn } : null;
   // Each level as played: the author's, or the player's version of it.
   const boards: Record<string, Level> = { ...levels };
   const tilesIn = (l: Level) => sheets[l.tileset]?.frames.length ?? 0;
@@ -136,7 +145,7 @@ export async function runGame(files: GameFiles) {
     }
   }
   let board = boards[levelName];
-  const make = () => createWorld({ levels: boards, start: levelName, types, sheets, scripts, players: files.players, seed: 1 + Math.floor(Math.random() * 1e6), saved, onError: fail });
+  const make = () => createWorld({ levels: boards, start: levelName, types, sheets, scripts, players: files.players, seed: 1 + Math.floor(Math.random() * 1e6), saved, checkpoint, slot, onError: fail });
   let world = make();
 
   // Put a match back after a code change reloaded the page.
@@ -177,6 +186,46 @@ export async function runGame(files: GameFiles) {
     follows();
   };
 
+  // What scripts asked storage to do, carried out after the step that asked.
+  let pending: Output[] = [];
+  let switching = false;
+  let written = "";
+
+  /** Writes the save, unless this moment is not one the player is really in. */
+  function persist() {
+    if (files.remote || switching || building || (cursor >= 0 && cursor < history.length - 1)) return;
+    const at = world.state.checkpoint;
+    const next: Progress = { values: world.saved(), ...(at && { level: at.level, ...(at.spawn && { spawn: at.spawn }) }) };
+    const text = JSON.stringify(next);
+    if (text === written || (!at && text === '{"values":{}}')) return;
+    written = text;
+    void progress.write(slot, next).catch((error: Error) => fail(`could not save: ${error.message}`));
+  }
+
+  /** Starts over from a slot, which may hold nothing. */
+  async function open(name: string) {
+    loaded = await progress.load(name);
+    slot = name;
+    await store.set(SLOT_KEY, slot);
+    for (const key of Object.keys(saved)) delete saved[key];
+    Object.assign(saved, loaded.values);
+    checkpoint = loaded.level ? { level: loaded.level, spawn: loaded.spawn } : null;
+    levelName = loaded.level ?? files.start;
+    written = "";
+    fresh();
+  }
+
+  function saveRequests() {
+    const [item] = pending.splice(0, 1);
+    if (!item) return;
+    if (item.name === "checkpoint") return persist();
+    const name = String(item.data);
+    if (item.name === "use") persist();
+    switching = true;
+    const done = item.name === "use" ? open(name) : progress.erase(name).then(() => (name === slot ? open(name) : undefined));
+    void done.catch((error: Error) => fail(`could not open the save: ${error.message}`)).finally(() => (switching = false));
+  }
+
   function show(outputs: Output[]) {
     for (const item of outputs) {
       if (item.kind === "sound" && audio.has(item.name)) {
@@ -185,6 +234,7 @@ export async function runGame(files: GameFiles) {
       }
       if (item.kind === "effect") particles.burst(item.x, item.y, fx.effects[item.name] ?? {});
       if (item.kind === "shake") camera.shake(Number(item.data) || 0.3);
+      if (item.kind === "save") pending.push(item);
     }
   }
 
@@ -213,6 +263,7 @@ export async function runGame(files: GameFiles) {
       if (world.state.tileStamp !== stamp) drawLayers();
       return;
     }
+    persist();
     shown = world.state.level;
     level = levels[shown];
     board = boards[shown];
@@ -244,6 +295,13 @@ export async function runGame(files: GameFiles) {
   function restart() {
     // What was earned so far carries into the new match.
     Object.assign(saved, world.saved());
+    checkpoint = world.state.checkpoint;
+    levelName = asked ?? checkpoint?.level ?? files.start;
+    fresh();
+  }
+
+  function fresh() {
+    pending = [];
     world = make();
     history = [];
     cursor = -1;
@@ -412,6 +470,8 @@ export async function runGame(files: GameFiles) {
       restart();
       redraw();
     }
+    if (switching) return input.endUpdate();
+    saveRequests();
     if (building) {
       build(dt);
       camera.update(dt);
@@ -586,14 +646,10 @@ export async function runGame(files: GameFiles) {
     if (studio) window.parent.postMessage({ gse: "state", paused, cursor, length: history.length, watched: world.watched(), errors }, studio);
   }, 200);
 
-  let written = JSON.stringify(saved);
-  setInterval(() => {
-    // Online, the world belongs to the server: this device's progress is left alone.
-    if (files.remote) return;
-    const next = world.saved();
-    const text = JSON.stringify(next);
-    if (text !== written && text !== "{}") (written = text), void store.set(STASH, next).catch(() => {});
-  }, 2000);
+  setInterval(persist, 2000);
+  // A window being closed or put away is the last chance to write.
+  addEventListener("pagehide", persist);
+  document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && persist());
 
   follows();
   playMusic();

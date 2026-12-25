@@ -313,3 +313,19 @@ function onTick() {
   run({}, 5);
   assert.equal(me().y, 112);
 });
+
+test("a checkpoint is remembered, and a world starts from one", async () => {
+  const bench = await script("objects/hero", `
+function onTick() {
+  if (pressed("a")) { level.checkpoint("bench"); level.checkpoint("nowhere"); }
+  if (pressed("b")) { level.save.use("slot-2"); level.save.erase("../x"); }
+}`);
+  const spot = { ...level(), spawns: [{ x: 100, y: 100 }, { x: 200, y: 40, name: "bench" }] };
+  const options = { levels: { inn: spot }, types: { ...types, hero: { ...types.hero, code: "objects/hero" } }, scripts: { "objects/hero": bench }, players: 1, onError: () => {} };
+  const world = createWorld(options);
+  const outputs = [...world.step({ 0: { buttons: { a: true } } }), ...world.step({ 0: { buttons: { b: true } } })];
+  assert.deepEqual(world.state.checkpoint, { level: "inn", spawn: "bench" });
+  assert.deepEqual(outputs.map((o) => [o.kind, o.name, o.data]), [["save", "checkpoint", undefined], ["save", "use", "slot-2"]]);
+  const resumed = createWorld({ ...options, checkpoint: world.state.checkpoint });
+  assert.deepEqual([resumed.state.objects[0].x, resumed.state.objects[0].y], [200, 40]);
+});
