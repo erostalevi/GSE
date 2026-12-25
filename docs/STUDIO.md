@@ -543,3 +543,28 @@ No selection tool here. Two people painting the same cel clash.
 **Tests.** `pixels.test.ts`, `studio.test.ts`. By hand in a browser at 512 px: new drawing,
 quick strokes, duplicate frame, eraser, undo. Not tried: softness by eye at large sizes,
 fill, layers, a guest, a game drawing the result.
+
+## Convert and export (sprite creator, end of S5 and S6)
+
+**Objective.** Edit a PNG that came from outside, and take pictures out of the project.
+
+**What it does.**
+- Atlas screen: select a frame that came from a PNG, `Convert PNG to drawing`. Up to 256
+  pixels and 256 colours gives a pixel drawing; anything else a high resolution one. The PNG
+  stays, and the atlas keeps using it until you change its inputs.
+- `Export…` (all three sprite screens): one frame at 1x to 8x, a clip as a strip with JSON,
+  or the whole sheet's pages with JSON, into `exports/<sheet>/`.
+
+**Files.** `studio/web/export.ts`, `art.ts` (`fromPixels`), `sprites.ts`, `atlas.ts`,
+`studio/src/{project,server}.ts`.
+
+**Security.** The export route takes a sheet name and a plain `.png` or `.json` file name;
+the host builds the path, refuses links that leave the project and limits it to 32 MB.
+Guests have no export route. Games and history do not read `exports/`.
+
+**Risks.** Exports overwrite files of the same name. Strips over 16384 pixels are refused.
+Add `exports/` to the project's `.gitignore` if you use Git yourself.
+
+**Tests.** `studio.test.ts` (export path), `art.test.ts` (two people's edits merge or clash,
+PNG conversion). By hand in a browser: whole sheet, strip, 2x frame, converting a PNG.
+Not tried: a guest session end to end.

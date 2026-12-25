@@ -146,3 +146,30 @@ export function drawingSheet(path: string, art: ArtSource): Sheet {
     clips: { idle: { frames: [0], fps: 8, mode: "loop" } }, anchor: [0.5, 1],
   };
 }
+
+/** A pixel drawing of one frame from RGBA pixels, or null when it has too many colours or is too large. */
+export function fromPixels(width: number, height: number, data: ArrayLike<number>): ArtSource | null {
+  if (width > 256 || height > 256) return null;
+  const art = newArt(width, height);
+  art.palette = { "0": "#00000000" };
+  const names = new Map<string, string>([["#00000000", "0"]]);
+  const grid: Grid = [];
+  for (let y = 0; y < height; y++) {
+    grid.push([]);
+    for (let x = 0; x < width; x++) {
+      const at = (y * width + x) * 4;
+      const [r, g, b, a] = [data[at], data[at + 1], data[at + 2], data[at + 3]].map((n) => n.toString(16).padStart(2, "0"));
+      const code = a === "00" ? "#00000000" : `#${r}${g}${b}${a === "ff" ? "" : a}`;
+      let name = names.get(code);
+      if (name === undefined) {
+        if (names.size >= 256) return null;
+        name = newId(art.palette);
+        art.palette[name] = code;
+        names.set(code, name);
+      }
+      grid[y].push(name);
+    }
+  }
+  writeCel(art, art.frameOrder[0], art.layerOrder[0], grid);
+  return art;
+}

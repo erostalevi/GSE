@@ -109,6 +109,10 @@ export async function openProject(root: string, around: Around = (_, change) => 
   /** The full path, refusing anything that leaves the project through a link. */
   async function locate(path: string): Promise<string> {
     kindOf(path);
+    return within(path);
+  }
+
+  async function within(path: string): Promise<string> {
     const full = join(base, ...path.split("/"));
     let existing = full;
     for (;;) {
@@ -313,7 +317,20 @@ export async function openProject(root: string, around: Around = (_, change) => 
     await write(path, next);
   }
 
-  return { root: base, check, read, write, remove, files, overview, addObjectCode, tune };
+  /**
+   * Puts an exported picture in `exports/<sheet>/`, a folder games and history never
+   * read. The path is built here from two plain names, so a caller cannot choose it.
+   */
+  async function exportFile(sheet: string, file: string, data: Buffer): Promise<string> {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_ -]*$/.test(sheet) || !(await stat(join(base, "sheets", `${sheet}.sheet.json`)).catch(() => null))) throw new StudioError("there is no such sheet", 404);
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]*\.(png|json)$/.test(file)) throw new StudioError("not a name for an export");
+    if (data.length > MAX_ART_BYTES) throw new StudioError(`${file} is too large`, 413);
+    const path = `exports/${sheet}/${file}`;
+    await store(await within(path), data);
+    return path;
+  }
+
+  return { root: base, check, read, write, remove, files, overview, addObjectCode, tune, exportFile };
 }
 
 export type Project = Awaited<ReturnType<typeof openProject>>;

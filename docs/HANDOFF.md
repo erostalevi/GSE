@@ -65,6 +65,10 @@ by a person (sound, painting at high resolution, Windows).
 
 - **2026-12-25, engine:** done, last code commit `30e5f8f`. Details, differences and what is
   not verified are at the end of [ENGINE_HANDOFF.md](ENGINE_HANDOFF.md).
-- **Sprites:** S1 done (drawing files load in games and Studio). The Draw and Atlas screen
-  mock-ups wait for approval; no screen is built. See [STUDIO.md](STUDIO.md).
-- **Music:** not started.
+- **Sprites:** S1 to S6 built: Draw (pixel and high resolution), Atlas, PNG conversion and
+  export. See [STUDIO.md](STUDIO.md). Differences from the spec: each high resolution stroke
+  saves at once (no wait for a pause); no selection tool in high resolution; old cel files
+  are never deleted; export writes PNG and JSON only. Not verified by a person: painting at
+  1024 px and above, history size, softness, a game drawing a painted sprite, a guest
+  session, dropping files, Windows.
+- **Music:** not started. Its screen mock-up needs approval first.

@@ -2,10 +2,11 @@
 import { frameSize, gridSheet, looseSheet, tagColor, xmlSheet, type BoxTuple, type Sheet } from "@gse/runtime/formats";
 import { MAX_ART_SIZE, MAX_RASTER_SIZE } from "@gse/runtime/pixels";
 import { sheetOf, sheetPath, type App, type View } from "./app.ts";
-import { drawingOf, drawingSheet, newArt, newId } from "./art.ts";
-import { atlasView, buildAtlas } from "./atlas.ts";
+import { drawingOf, drawingSheet, fromPixels, newArt, newId } from "./art.ts";
+import { atlasView, buildAtlas, currentAtlas } from "./atlas.ts";
+import { exportButton as button } from "./export.ts";
 import { paintKey, paintView, rasterOf } from "./paint.ts";
-import { ask, askName, choose as select, field, h, item, menu, plus, section, toast } from "./core.ts";
+import { ask, askName, choose as select, field, fileUrl, h, item, menu, plus, section, toast } from "./core.ts";
 import { drawKey, drawView } from "./draw.ts";
 import { drawFrame } from "./level.ts";
 import { choose, chosen, clip, clipsSection, editSheet, frameIndex, settle, sheet, spliceFrames } from "./selection.ts";
@@ -218,14 +219,24 @@ let screen: (typeof MODE_TABS)[number] = "Draw";
 async function newPainting() {
   const name = await askName("Name of the new sprite");
   if (!name) return;
-  const path = `art/${name}.art.json`;
-  if (app.project.text(sheetPath(name)) !== undefined || app.project.text(path) !== undefined) return toast("That sprite exists already", true);
+  if (app.project.text(sheetPath(name)) !== undefined || app.project.text(`art/${name}.art.json`) !== undefined) return toast("That sprite exists already", true);
   const cell = await ask("Size in pixels, e.g. 512, 1024 or 1024x2048", "1024", "Create");
   if (cell === null) return;
   const [width, height = width] = cell.split("x").map(Number);
   if (![width, height].every((n) => Number.isInteger(n) && n >= 1 && n <= MAX_RASTER_SIZE)) return toast(`A size is 1 to ${MAX_RASTER_SIZE}`, true);
+  await createPainting(name, width, height);
+}
+
+/** The drawing, its atlas sheet and first build; `picture` becomes the first layer. */
+async function createPainting(name: string, width: number, height: number, picture?: Blob) {
+  const path = `art/${name}.art.json`;
   const [layer, frame] = [newId({}), newId({})];
-  if (!(await app.project.create(path, { format: 1, kind: "raster", width, height, layers: { [layer]: { name: "base" } }, layerOrder: [layer], frames: { [frame]: { cels: {} } }, frameOrder: [frame] }))) return;
+  const cels: Record<string, { image: string }> = {};
+  if (picture) {
+    cels[layer] = { image: `art/${name}/${frame}-${layer}.png` };
+    await app.project.upload(cels[layer].image, picture);
+  }
+  if (!(await app.project.create(path, { format: 1, kind: "raster", width, height, layers: { [layer]: { name: "base" } }, layerOrder: [layer], frames: { [frame]: { cels } }, frameOrder: [frame] }))) return;
   await app.project.create(sheetPath(name), { format: 1, images: [], frames: [], clips: {}, anchor: [0.5, 1], scale: 4, smooth: true, atlas: { padding: 2, extrude: 1, maxSize: 4096, inputs: [path] } });
   try {
     await buildAtlas(app, name);
@@ -236,6 +247,29 @@ async function newPainting() {
   choose(name);
   screen = "Draw";
   app.render();
+}
+
+/** A PNG becomes a drawing that can be edited; the PNG stays where it was. */
+async function convert(input: string) {
+  const name = await askName("Name of the new drawing", clean(input.split("/").pop()!).replace(/\.\w+$/, ""));
+  if (!name) return;
+  const path = `art/${name}.art.json`;
+  if (app.project.text(sheetPath(name)) !== undefined || app.project.text(path) !== undefined) return toast("That sprite exists already", true);
+  try {
+    const bytes = await (await fetch(fileUrl(input))).blob();
+    const bitmap = await createImageBitmap(bytes);
+    if (bitmap.width > MAX_RASTER_SIZE || bitmap.height > MAX_RASTER_SIZE) return toast(`A drawing is at most ${MAX_RASTER_SIZE} pixels`, true);
+    const context = h("canvas", { width: bitmap.width, height: bitmap.height }).getContext("2d")!;
+    context.drawImage(bitmap, 0, 0);
+    const art = bitmap.width <= MAX_ART_SIZE && bitmap.height <= MAX_ART_SIZE ? fromPixels(bitmap.width, bitmap.height, context.getImageData(0, 0, bitmap.width, bitmap.height).data) : null;
+    if (!art) return await createPainting(name, bitmap.width, bitmap.height, await new Promise<Blob>((resolve) => context.canvas.toBlob((b) => resolve(b!), "image/png")));
+    if (await app.project.create(path, art)) await app.project.create(sheetPath(name), drawingSheet(path, art));
+    choose(name);
+    screen = "Draw";
+    app.render();
+  } catch (error) {
+    toast((error as Error).message, true);
+  }
 }
 
 const newChoices = () => [{ label: "New pixel drawing", run: () => void newDrawing() }, { label: "New high resolution drawing", run: () => void newPainting() }];
@@ -286,11 +320,12 @@ export function spritesView(target: App): View {
       choose(found);
       screen = "Draw";
       app.render();
-    }), header: [tabs] };
+    }, (path) => void convert(path)), header: [tabs, button(app, screen === "Atlas" ? currentAtlas() : chosen.sheet)] };
   }
   const header = [
     tabs,
     h("button", { class: "outline", onClick: offerNew }, "New sprite"),
+    button(app, chosen.sheet),
   ];
   if (screen === "Draw" && rasterOf(app, data)) return { ...paintView(app, [list]), header };
   if (screen === "Draw" && data && drawingOf(data) && app.project.data(drawingOf(data)!)) return { ...drawView(app, [list]), header };

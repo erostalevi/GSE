@@ -12,7 +12,7 @@ import { gunzipSync } from "node:zlib";
 import { connect, createShare, type Presence, type Saver } from "./collab.ts";
 import { HOST, MAX_GIT, openHistory, type Author, type Branch, type History } from "./history.ts";
 import { mergeFile } from "./merge.ts";
-import { kindOf, limitOf, MAX_BYTES, openProject, StudioError, type Project } from "./project.ts";
+import { kindOf, limitOf, MAX_ART_BYTES, MAX_BYTES, openProject, StudioError, type Project } from "./project.ts";
 
 export interface Game {
   url: string;
@@ -366,6 +366,8 @@ export async function startStudio(options: StudioOptions) {
         });
         return response.end(data);
       }
+      case "PUT export":
+        return send(response, 200, { path: await project.exportFile(url.searchParams.get("sheet") ?? "", url.searchParams.get("file") ?? "", await body(request, MAX_ART_BYTES)) });
       case "PUT file":
         const base = request.headers["x-gse-base"];
         await saver.write(path, await body(request, limitOf(path)), base === undefined ? undefined : text(base));

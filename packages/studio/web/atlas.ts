@@ -209,8 +209,10 @@ function inputMenu(x: number, y: number) {
   menu(x, y, "Add input", choices.slice(0, 40).map((path) => ({ label: path, run: () => void addInput(path) })));
 }
 
+export const currentAtlas = () => name;
+
 /** The Atlas screen. `editDrawing` opens the drawing a frame came from. */
-export function atlasView(target: App, editDrawing: (path: string) => void): View {
+export function atlasView(target: App, editDrawing: (path: string) => void, convert: (path: string) => void): View {
   app = target;
   const names = atlasNames();
   if (!names.includes(name)) [name, page, zoom, frame] = [names[0] ?? "", 0, 0, -1];
@@ -262,6 +264,7 @@ export function atlasView(target: App, editDrawing: (path: string) => void): Vie
 
   const picked = sheet.frames[frame];
   const drawing = picked && options.inputs.find((p) => p.endsWith(".art.json") && picked.name!.startsWith(`${inputName(p)}/`));
+  const png = picked && options.inputs.find((p) => !p.endsWith(".art.json") && picked.name === inputName(p));
   const value = (text: string) => h("span", { class: "mono" }, text);
   const row = (label: string, text: string) => h("div", { class: "field" }, h("span", {}, label), value(text));
   requestAnimationFrame(paintPage);
@@ -282,7 +285,8 @@ export function atlasView(target: App, editDrawing: (path: string) => void): Vie
       picked && section("frame", null,
         row("name", picked.name!),
         row("size", `${picked.w}×${picked.h} · page ${picked.i + 1}`),
-        drawing && h("button", { class: "outline", onClick: () => editDrawing(drawing) }, "Edit drawing")),
+        drawing && h("button", { class: "outline", onClick: () => editDrawing(drawing) }, "Edit drawing"),
+        png && h("button", { class: "outline", onClick: () => convert(png) }, "Convert PNG to drawing")),
     ].filter(Boolean) as Node[],
     status: [`${sheet.images.length} page${sheet.images.length === 1 ? "" : "s"}${stale ? " · stale" : ""}`, "drop PNG files here to add them · right click an input to remove it"],
     stage: true,
