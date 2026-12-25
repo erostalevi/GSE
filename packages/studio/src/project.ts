@@ -8,6 +8,7 @@ import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 
 import { dirname, join, sep } from "node:path";
 import { compile, EVENTS, setTunable, type Emitted, type Problem, type ScriptMeta } from "@gse/compile";
 import { buildKey } from "./pack.ts";
+import { parseSong, type Song } from "@gse/runtime/song";
 import { MAX_RASTER_SIZE, parseDrawing, type RasterArt } from "@gse/runtime/pixels";
 import { parseEffects, parseInput, parseLevel, parseObjectType, parseSheet, stringify } from "@gse/runtime/formats";
 
@@ -19,6 +20,7 @@ const DATA = [
   { folder: "input", suffix: ".input.json", parse: parseInput },
   { folder: "sheets", suffix: ".sheet.json", parse: parseSheet },
   { folder: "fx", suffix: ".fx.json", parse: parseEffects },
+  { folder: "fx", suffix: ".music.json", parse: parseSong },
   { folder: "art", suffix: ".art.json", parse: parseDrawing },
 ] as const;
 /** Painted cels and atlas pages may be larger than other files. */
@@ -237,6 +239,9 @@ export async function openProject(root: string, around: Around = (_, change) => 
         for (const frame of Object.values((value as RasterArt).frames)) {
           for (const { image } of Object.values(frame.cels)) if (!list.includes(image)) note(path, `${image} is missing`);
         }
+      }
+      if (path.endsWith(".music.json")) {
+        for (const { sample } of Object.values((value as Song).instruments)) if (sample && !list.includes(sample)) note(path, `the sample ${sample} is missing`);
       }
       if (path.startsWith("sheets/")) {
         const sheet = value as ReturnType<typeof parseSheet>;

@@ -21,3 +21,4 @@ export * from "./world.ts";
 export * from "./player.ts";
 export * from "./maker.ts";
 export * from "./online.ts";
+export * from "./song.ts";
