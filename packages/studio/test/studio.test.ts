@@ -108,3 +108,20 @@ test("drawings are checked, listed, and a sheet naming a missing one is a proble
   assert.deepEqual(problems, []);
   assert.ok(files.includes("art/dot.art.json"));
 });
+
+test("painted cels may be large, but must be pictures of a sane size", async () => {
+  const project = await openProject(await copy());
+  const png = (side: number, extra = 0) => {
+    const data = Buffer.alloc(24 + extra);
+    data.writeUInt32BE(0x89504e47, 0);
+    data.writeUInt32BE(side, 16);
+    data.writeUInt32BE(side, 20);
+    return data;
+  };
+  await project.write("art/big/a.png", png(1024, 9 * 1024 * 1024));
+  await assert.rejects(project.write("art/big/b.png", png(5000)), /larger than 4096/);
+  await assert.rejects(project.write("art/big/c.png", Buffer.from("not a picture at all, not at all")), /not a PNG/);
+  await assert.rejects(project.write("art/big/d.png", png(16, 33 * 1024 * 1024)), /too large/);
+  await assert.rejects(project.write("assets/big.png", png(16, 9 * 1024 * 1024)), /too large/);
+  await assert.rejects(project.write("art/a.png", png(16)), /not a file/);
+});

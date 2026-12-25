@@ -8,7 +8,7 @@ import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 
 import { dirname, join, sep } from "node:path";
 import { compile, EVENTS, setTunable, type Emitted, type Problem, type ScriptMeta } from "@gse/compile";
 import { buildKey } from "./pack.ts";
-import { parseArt } from "@gse/runtime/pixels";
+import { MAX_RASTER_SIZE, parseDrawing, type RasterArt } from "@gse/runtime/pixels";
 import { parseEffects, parseInput, parseLevel, parseObjectType, parseSheet, stringify } from "@gse/runtime/formats";
 
 export const MAX_BYTES = 8 * 1024 * 1024;
@@ -19,8 +19,19 @@ const DATA = [
   { folder: "input", suffix: ".input.json", parse: parseInput },
   { folder: "sheets", suffix: ".sheet.json", parse: parseSheet },
   { folder: "fx", suffix: ".fx.json", parse: parseEffects },
-  { folder: "art", suffix: ".art.json", parse: parseArt },
+  { folder: "art", suffix: ".art.json", parse: parseDrawing },
 ] as const;
+/** Painted cels and atlas pages may be larger than other files. */
+export const MAX_ART_BYTES = 32 * 1024 * 1024;
+const LARGE = /^(art\/[^/]+|assets\/atlases)\/[^/]+\.png$/i;
+export const limitOf = (path: string) => (LARGE.test(path) ? MAX_ART_BYTES : MAX_BYTES);
+
+/** Refuses a picture whose header promises more pixels than any screen should decode. */
+function checkPicture(path: string, data: Buffer) {
+  if (data.length < 24 || data.readUInt32BE(0) !== 0x89504e47) throw new StudioError(`${path} is not a PNG`);
+  if (data.readUInt32BE(16) > MAX_RASTER_SIZE || data.readUInt32BE(20) > MAX_RASTER_SIZE) throw new StudioError(`${path} is larger than ${MAX_RASTER_SIZE} pixels`, 413);
+}
+
 const ASSET = /\.(png|jpg|jpeg|wav|ogg|mp3|xml|txt)$/i;
 /** Names start with a letter or digit, so there are no hidden files or `..`. */
 const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9 _.-]*$/;
@@ -46,6 +57,7 @@ export function kindOf(path: string): FileKind {
   if (formatOf(path)) return "data";
   if (parts[0] === "code" && path.endsWith(".gse")) return "code";
   if (parts[0] === "assets" && ASSET.test(path)) return "asset";
+  if (parts[0] === "art" && parts.length === 3 && path.endsWith(".png")) return "asset";
   throw new StudioError(`not a file Studio can use: ${path}`, 403);
 }
 
@@ -115,14 +127,15 @@ export async function openProject(root: string, around: Around = (_, change) => 
     const full = await locate(path);
     const info = await stat(full).catch(() => null);
     if (!info?.isFile()) throw new StudioError(`there is no file ${path}`, 404);
-    if (info.size > MAX_BYTES) throw new StudioError(`${path} is too large`, 413);
+    if (info.size > limitOf(path)) throw new StudioError(`${path} is too large`, 413);
     return readFile(full);
   }
 
   /** The bytes to store, or an error when the file may not hold this. */
   function check(path: string, content: Buffer | string): Buffer | string {
     let data = content;
-    if (Buffer.byteLength(data) > MAX_BYTES) throw new StudioError(`${path} is too large`, 413);
+    if (Buffer.byteLength(data) > limitOf(path)) throw new StudioError(`${path} is too large`, 413);
+    if (LARGE.test(path)) checkPicture(path, Buffer.from(data));
     if (kindOf(path) === "data") {
       const format = formatOf(path);
       try {
@@ -214,6 +227,11 @@ export async function openProject(root: string, around: Around = (_, change) => 
         for (const link of Object.values(item.events ?? {}).flat()) {
           const [file, name] = link.handler.split(".");
           if (!scripts[`code/shared/${file}.gse`]?.functions.some((f) => f.name === name)) note(path, `the handler "${link.handler}" does not exist`);
+        }
+      }
+      if (path.startsWith("art/") && (value as RasterArt).kind === "raster") {
+        for (const frame of Object.values((value as RasterArt).frames)) {
+          for (const { image } of Object.values(frame.cels)) if (!list.includes(image)) note(path, `${image} is missing`);
         }
       }
       if (path.startsWith("sheets/")) {

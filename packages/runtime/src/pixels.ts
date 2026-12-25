@@ -127,3 +127,65 @@ export function rasterise(art: ArtSource): { width: number; height: number; data
   });
   return { width, height, data };
 }
+
+/** High resolution art: one PNG per frame and layer, in `art/<name>/`. Studio packs it for games. */
+export interface RasterArt {
+  format: 1;
+  kind: "raster";
+  width: number;
+  height: number;
+  layers: Record<string, { name: string; hidden?: boolean }>;
+  layerOrder: string[];
+  frames: Record<string, { cels: Record<string, { image: string }> }>;
+  frameOrder: string[];
+}
+
+export const MAX_RASTER_SIZE = 4096;
+
+export function parseRaster(value: unknown, where = "art"): RasterArt {
+  const fail = (what: string): never => {
+    throw new FormatError(`${where}: ${what}`);
+  };
+  const data = object(value, where);
+  if (data.format !== 1) fail(`unsupported format: ${String(data.format)}`);
+  if (data.kind !== "raster") fail(`unsupported kind: ${String(data.kind)}`);
+  const layers: RasterArt["layers"] = {};
+  const found = Object.entries(object(data.layers ?? {}, `${where}.layers`));
+  if (found.length > 16) fail("at most 16 layers");
+  for (const [id, item] of found) {
+    const layer = object(item, `${where}.layers.${id}`);
+    layers[key(id, where)] = { name: text(layer.name ?? id, where, 40), ...(layer.hidden === true && { hidden: true }) };
+  }
+  const listed = Object.entries(object(data.frames ?? {}, `${where}.frames`));
+  if (!listed.length || listed.length > 256) fail("needs 1 to 256 frames");
+  // Cels may only name pictures in the drawing's own folder.
+  const own = /^art\/([^/]+)\.art\.json$/.exec(where)?.[1];
+  const frames: RasterArt["frames"] = {};
+  for (const [id, item] of listed) {
+    const cels: RasterArt["frames"][string]["cels"] = {};
+    for (const [layer, cel] of Object.entries(object(object(item, where).cels ?? {}, where))) {
+      if (!Object.hasOwn(layers, layer)) fail(`there is no layer ${layer}`);
+      const image = text(object(cel, where).image, where, 200);
+      const parts = /^art\/([A-Za-z0-9][A-Za-z0-9_-]*)\/[A-Za-z0-9][A-Za-z0-9_-]*\.png$/.exec(image);
+      if (!parts || (own !== undefined && parts[1] !== own)) fail(`a cel is a PNG in art/${own ?? "<name>"}/`);
+      cels[layer] = { image };
+    }
+    frames[key(id, where)] = { cels };
+  }
+  const order = (v: unknown, of: object, what: string) => {
+    const ids = list(v, `${where}.${what}`, 256).map((id) => text(id, where, 40));
+    if (ids.length !== Object.keys(of).length || new Set(ids).size !== ids.length || ids.some((id) => !Object.hasOwn(of, id))) fail(`${what} must name each one once`);
+    return ids;
+  };
+  return {
+    format: 1, kind: "raster", layers, frames,
+    width: int(data.width, `${where}.width`, 1, MAX_RASTER_SIZE),
+    height: int(data.height, `${where}.height`, 1, MAX_RASTER_SIZE),
+    layerOrder: order(data.layerOrder, layers, "layerOrder"),
+    frameOrder: order(data.frameOrder, frames, "frameOrder"),
+  };
+}
+
+/** Either kind of drawing. */
+export const parseDrawing = (value: unknown, where = "art"): ArtSource | RasterArt =>
+  (value as { kind?: unknown } | null)?.kind === "raster" ? parseRaster(value, where) : parseArt(value, where);

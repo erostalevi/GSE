@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { frameSize, parseSheet } from "../src/formats.ts";
-import { ART_COLUMNS, artFrameAt, parseArt, rasterise } from "../src/pixels.ts";
+import { ART_COLUMNS, artFrameAt, parseArt, parseDrawing, rasterise } from "../src/pixels.ts";
 
 const art = (change: (a: any) => void = () => {}) => {
   const value: any = {
@@ -59,4 +59,14 @@ test("a sheet's scale sets the size in game units", () => {
   assert.deepEqual(frameSize(scaled, scaled.frames[0]), [16, 8]);
   assert.equal(scaled.smooth, true);
   assert.throws(() => parseSheet({ ...data, scale: 0 }));
+});
+
+test("a high resolution drawing only names pictures in its own folder", () => {
+  const raster = (image: string) => ({ format: 1, kind: "raster", width: 1024, height: 1024, layers: { l: { name: "l" } }, layerOrder: ["l"], frames: { f: { cels: { l: { image } } } }, frameOrder: ["f"] });
+  assert.equal(parseDrawing(raster("art/hero/f-l-1.png"), "art/hero.art.json").kind, "raster");
+  for (const image of ["art/other/f.png", "art/hero/../x.png", "assets/a.png", "art/hero/f.jpg", "/etc/x.png"]) {
+    assert.throws(() => parseDrawing(raster(image), "art/hero.art.json"), image);
+  }
+  assert.throws(() => parseDrawing({ ...raster("art/hero/a.png"), width: 4097 }, "art/hero.art.json"), /width/);
+  assert.throws(() => parseArt(raster("art/hero/a.png")), /kind/);
 });

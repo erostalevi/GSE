@@ -1,11 +1,12 @@
 /** The Atlas screen: pick drawings and PNGs, pack them into pages a game loads. */
 import type { Sheet } from "@gse/runtime/formats";
-import { artFrameAt, parseArt, rasterise } from "@gse/runtime/pixels";
+import { artFrameAt, parseDrawing, rasterise } from "@gse/runtime/pixels";
 import { buildKey, clipsUsing, inputName, pack, pagePath, rebuilt, type Piece } from "../src/pack.ts";
 import { sheetOf, sheetPath, type App, type View } from "./app.ts";
+import { flatten } from "./raster.ts";
 import { api, askName, choose, field, fileUrl, h, image, item, menu, plus, section, toast } from "./core.ts";
 
-const MAX_PAGE_BYTES = 8 * 1024 * 1024;
+const MAX_PAGE_BYTES = 32 * 1024 * 1024;
 const MAX_SOURCE = 4096;
 
 let app: App;
@@ -36,7 +37,12 @@ async function load(input: string): Promise<{ bytes: ArrayBuffer; sources: Sourc
   const bytes = await response.arrayBuffer();
   const label = inputName(input);
   if (input.endsWith(".art.json")) {
-    const art = parseArt(JSON.parse(new TextDecoder().decode(bytes)), input);
+    const art = parseDrawing(JSON.parse(new TextDecoder().decode(bytes)), input);
+    if (art.kind === "raster") {
+      const sources: Source[] = [];
+      for (const [n, frame] of art.frameOrder.entries()) sources.push({ name: `${label}/${n + 1}`, w: art.width, h: art.height, picture: await flatten(art, frame), x: 0, y: 0 });
+      return { bytes, sources };
+    }
     const { width, height, data } = rasterise(art);
     const picture = h("canvas", { width, height });
     picture.getContext("2d")!.putImageData(new ImageData(data, width, height), 0, 0);
@@ -54,7 +60,9 @@ async function load(input: string): Promise<{ bytes: ArrayBuffer; sources: Sourc
 
 const hex = async (data: BufferSource) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", data))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-async function build() {
+async function build(name: string) {
+  const atlasSheet = () => sheetOf(app, name) as Sheet;
+  const edit = (change: (s: Sheet) => void) => app.project.edit<Sheet>(sheetPath(name), change);
   const sheet = atlasSheet();
   const options = sheet.atlas!;
   const loaded = await Promise.all(options.inputs.map(load));
@@ -79,7 +87,7 @@ async function build() {
       } else context.drawImage(s.picture, s.x, s.y, s.w, s.h, place.x, place.y, s.w, s.h);
     }
     const blob = await new Promise<Blob | null>((resolve) => target.toBlob(resolve, "image/png"));
-    if (!blob || blob.size > MAX_PAGE_BYTES) throw new Error("a page is over 8 MB; lower maxSize");
+    if (!blob || blob.size > MAX_PAGE_BYTES) throw new Error("a page is over 32 MB; lower maxSize");
     const path = pagePath(name, n);
     await app.project.upload(path, blob);
     images.push(path);
@@ -87,7 +95,8 @@ async function build() {
   const old = sheet.images.filter((path) => path.startsWith(`assets/atlases/${name}-`) && !images.includes(path));
 
   // New inputs get a clip with their frames.
-  const clips = Object.fromEntries(loaded.map((l, i) => [clean(inputName(options.inputs[i]).split("/").pop()!), l.sources.map((s) => s.name)]));
+  const present = new Set(sheet.frames.map((f) => f.name));
+  const clips = Object.fromEntries(loaded.flatMap((l, i) => (l.sources.some((s) => present.has(s.name)) ? [] : [[clean(inputName(options.inputs[i]).split("/").pop()!), l.sources.map((s) => s.name)]])));
   const digests = await Promise.all(loaded.map((l) => hex(l.bytes)));
   await edit((s) => {
     Object.assign(s, rebuilt({ ...s, clips: s.clips ?? {} }, packed, images, clips));
@@ -96,8 +105,16 @@ async function build() {
   const hash = await hex(new TextEncoder().encode(buildKey(atlasSheet().atlas!, digests)));
   await edit((s) => (s.atlas!.hash = hash));
   for (const path of old) await api("DELETE", `file?path=${encodeURIComponent(path)}`);
-  page = Math.min(page, Math.max(0, images.length - 1));
   zoom = 0;
+}
+
+let queue: Promise<unknown> = Promise.resolve();
+/** Builds a sheet's pages, one build at a time. */
+export function buildAtlas(target: App, sheetName: string): Promise<void> {
+  app = target;
+  const next = queue.then(() => build(sheetName));
+  queue = next.catch(() => {});
+  return next;
 }
 
 async function run() {
@@ -105,7 +122,7 @@ async function run() {
   building = true;
   app.render();
   try {
-    await build();
+    await buildAtlas(app, name);
   } catch (error) {
     toast((error as Error).message, true);
   }

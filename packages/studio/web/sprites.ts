@@ -1,9 +1,10 @@
 /** Sheets and animations: frames, timing, anchor, named boxes and image import. */
 import { frameSize, gridSheet, looseSheet, tagColor, xmlSheet, type BoxTuple, type Sheet } from "@gse/runtime/formats";
-import { MAX_ART_SIZE } from "@gse/runtime/pixels";
+import { MAX_ART_SIZE, MAX_RASTER_SIZE } from "@gse/runtime/pixels";
 import { sheetOf, sheetPath, type App, type View } from "./app.ts";
-import { drawingOf, drawingSheet, newArt } from "./art.ts";
-import { atlasView } from "./atlas.ts";
+import { drawingOf, drawingSheet, newArt, newId } from "./art.ts";
+import { atlasView, buildAtlas } from "./atlas.ts";
+import { paintKey, paintView, rasterOf } from "./paint.ts";
 import { ask, askName, choose as select, field, h, item, menu, plus, section, toast } from "./core.ts";
 import { drawKey, drawView } from "./draw.ts";
 import { drawFrame } from "./level.ts";
@@ -213,6 +214,36 @@ function strip(data: Sheet) {
 const MODE_TABS = ["Draw", "Frames", "Atlas"] as const;
 let screen: (typeof MODE_TABS)[number] = "Draw";
 
+/** A painting: PNG cels, packed into an atlas games load. */
+async function newPainting() {
+  const name = await askName("Name of the new sprite");
+  if (!name) return;
+  const path = `art/${name}.art.json`;
+  if (app.project.text(sheetPath(name)) !== undefined || app.project.text(path) !== undefined) return toast("That sprite exists already", true);
+  const cell = await ask("Size in pixels, e.g. 512, 1024 or 1024x2048", "1024", "Create");
+  if (cell === null) return;
+  const [width, height = width] = cell.split("x").map(Number);
+  if (![width, height].every((n) => Number.isInteger(n) && n >= 1 && n <= MAX_RASTER_SIZE)) return toast(`A size is 1 to ${MAX_RASTER_SIZE}`, true);
+  const [layer, frame] = [newId({}), newId({})];
+  if (!(await app.project.create(path, { format: 1, kind: "raster", width, height, layers: { [layer]: { name: "base" } }, layerOrder: [layer], frames: { [frame]: { cels: {} } }, frameOrder: [frame] }))) return;
+  await app.project.create(sheetPath(name), { format: 1, images: [], frames: [], clips: {}, anchor: [0.5, 1], scale: 4, smooth: true, atlas: { padding: 2, extrude: 1, maxSize: 4096, inputs: [path] } });
+  try {
+    await buildAtlas(app, name);
+    await app.project.edit<Sheet>(sheetPath(name), (s) => (s.clips = { idle: { frames: [0], fps: 8, mode: "loop" } }));
+  } catch (error) {
+    toast((error as Error).message, true);
+  }
+  choose(name);
+  screen = "Draw";
+  app.render();
+}
+
+const newChoices = () => [{ label: "New pixel drawing", run: () => void newDrawing() }, { label: "New high resolution drawing", run: () => void newPainting() }];
+const offerNew = () => {
+  const at = document.activeElement!.getBoundingClientRect();
+  menu(at.left, at.bottom, null, newChoices());
+};
+
 async function newDrawing() {
   const name = await askName("Name of the new sprite");
   if (!name) return;
@@ -229,7 +260,9 @@ async function newDrawing() {
 }
 
 export function spriteKey(event: KeyboardEvent) {
-  if (app && screen === "Draw") drawKey(app, event);
+  if (!app || screen !== "Draw") return;
+  if (rasterOf(app, sheet(app))) paintKey(app, event);
+  else drawKey(app, event);
 }
 
 export function spritesView(target: App): View {
@@ -239,15 +272,16 @@ export function spritesView(target: App): View {
   const clips = Object.keys(data?.clips ?? {});
   const list = section("Sprites", plus("New sprite", () => {
     const at = document.activeElement!.getBoundingClientRect();
-    menu(at.left, at.bottom, null, [{ label: "New drawing", run: () => void newDrawing() }, { label: "Import images", run: () => picker.click() }]);
+    menu(at.left, at.bottom, null, [...newChoices(), { label: "Import images", run: () => picker.click() }]);
   }), picker, sheets.map((name) => {
     const frame = drawingOf(sheetOf(app, name)) ? sheetOf(app, name)!.frames[0] : undefined;
-    return item(name, name === chosen.sheet, () => (choose(name), app.render()), frame ? `${frame.w}×${frame.h}` : `clips ${Object.keys(sheetOf(app, name)?.clips ?? {}).length}`);
+    const painting = rasterOf(app, sheetOf(app, name));
+    return item(name, name === chosen.sheet, () => (choose(name), app.render()), painting ? `${app.project.data<{ width: number }>(painting)!.width} raster` : frame ? `${frame.w}×${frame.h}` : `clips ${Object.keys(sheetOf(app, name)?.clips ?? {}).length}`);
   }));
   const tabs = h("div", { class: "tabs modes" }, MODE_TABS.map((m) => h("button", { "aria-pressed": String(screen === m), onClick: () => ((screen = m), app.render()) }, m)));
   if (screen === "Atlas") {
     return { ...atlasView(app, (path) => {
-      const found = app.project.list("sheets", ".sheet.json").find((n) => drawingOf(sheetOf(app, n)) === path);
+      const found = app.project.list("sheets", ".sheet.json").find((n) => drawingOf(sheetOf(app, n)) === path || rasterOf(app, sheetOf(app, n)) === path);
       if (!found) return toast("No sheet shows that drawing on its own", true);
       choose(found);
       screen = "Draw";
@@ -256,12 +290,13 @@ export function spritesView(target: App): View {
   }
   const header = [
     tabs,
-    h("button", { class: "outline", onClick: () => void newDrawing() }, "New sprite"),
+    h("button", { class: "outline", onClick: offerNew }, "New sprite"),
   ];
+  if (screen === "Draw" && rasterOf(app, data)) return { ...paintView(app, [list]), header };
   if (screen === "Draw" && data && drawingOf(data) && app.project.data(drawingOf(data)!)) return { ...drawView(app, [list]), header };
   const left = [list, clipsSection(app, () => (play(), app.render()))];
   if (!data) {
-    return { header, left, main: h("div", { class: "center" }, h("h1", {}, "No sprites yet"), h("div", { class: "dim" }, "Draw one, or import PNG images, a sprite sheet, or a pack with its XML atlas."), h("button", { class: "primary", onClick: () => void newDrawing() }, "New sprite"), h("button", { class: "primary", onClick: () => picker.click() }, "Import images")) };
+    return { header, left, main: h("div", { class: "center" }, h("h1", {}, "No sprites yet"), h("div", { class: "dim" }, "Draw one, or import PNG images, a sprite sheet, or a pack with its XML atlas."), h("button", { class: "primary", onClick: offerNew }, "New sprite"), h("button", { class: "primary", onClick: () => picker.click() }, "Import images")) };
   }
   const current = clip(app);
   const frame = data.frames[frameIndex(app)];

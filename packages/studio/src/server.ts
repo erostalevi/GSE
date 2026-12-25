@@ -12,7 +12,7 @@ import { gunzipSync } from "node:zlib";
 import { connect, createShare, type Presence, type Saver } from "./collab.ts";
 import { HOST, MAX_GIT, openHistory, type Author, type Branch, type History } from "./history.ts";
 import { mergeFile } from "./merge.ts";
-import { kindOf, MAX_BYTES, openProject, StudioError, type Project } from "./project.ts";
+import { kindOf, limitOf, MAX_BYTES, openProject, StudioError, type Project } from "./project.ts";
 
 export interface Game {
   url: string;
@@ -368,7 +368,7 @@ export async function startStudio(options: StudioOptions) {
       }
       case "PUT file":
         const base = request.headers["x-gse-base"];
-        await saver.write(path, await body(request), base === undefined ? undefined : text(base));
+        await saver.write(path, await body(request, limitOf(path)), base === undefined ? undefined : text(base));
         return send(response, 200, {});
       case "DELETE file":
         kindOf(path);
@@ -584,7 +584,7 @@ export async function startGuest(options: GuestOptions) {
       case "PUT file": {
         const base = request.headers["x-gse-base"];
         return send(response, 200, await host.call("write", {
-          path, data: (await body(request)).toString("base64"), ...(base !== undefined && { base: text(base) }),
+          path, data: (await body(request, limitOf(path))).toString("base64"), ...(base !== undefined && { base: text(base) }),
         }));
       }
       case "POST object-code":

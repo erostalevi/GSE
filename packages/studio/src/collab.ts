@@ -9,11 +9,11 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { networkInterfaces } from "node:os";
 import { MAX_GIT, userName, type Author, type History } from "./history.ts";
-import { kindOf, MAX_BYTES, StudioError, type Project } from "./project.ts";
+import { kindOf, MAX_ART_BYTES, StudioError, type Project } from "./project.ts";
 
 // Base64 inside an encrypted message; a push or clone is the largest thing sent.
 const MAX_MESSAGE = Math.ceil(MAX_GIT * 1.4) + 4096;
-const MAX_FILE_MESSAGE = Math.ceil(MAX_BYTES * 1.4) + 4096;
+const MAX_FILE_MESSAGE = Math.ceil(MAX_ART_BYTES * 1.4) + 4096;
 /** Refused requests allowed per address and minute. */
 const MAX_REFUSED = 30;
 /** Requests being read at once, before their key is checked. */

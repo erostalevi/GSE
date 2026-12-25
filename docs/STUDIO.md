@@ -513,3 +513,33 @@ may show the old version until reload.
 
 **Tests.** `pack.test.ts`. By hand in a browser: new atlas, three inputs, rebuild. Not
 tried: a game drawing from a built atlas, extrude, several pages on screen, dropping files.
+
+## High resolution painting (sprite creator, step S4)
+
+**Objective.** Paint art up to 4096 pixels. New sprite, "New high resolution drawing".
+
+**What it does.** Soft `brush`, hard `pencil`, eraser, line, rect, fill, pick, size,
+`opacity`, `softness`, mirror, layers, frames, onion skin, zoom. Each stroke saves the
+layer as `art/<name>/<frame>-<layer>-<hash>.png` and points `art/<name>.art.json` at it, so
+undo and history work as for any file. The drawing's sheet is an atlas, rebuilt 1.5 s after
+painting stops, so games load packed pages and never the cels. `scale` starts at 4 and
+`smooth` on.
+
+**Files.** `runtime/src/pixels.ts` (`parseRaster`, `parseDrawing`), `studio/web/{paint,raster}.ts`,
+`atlas.ts`, `core.ts`, `sprites.ts`, `studio/src/{project,server,collab}.ts`.
+
+**Security.** Files in `art/<name>/` and `assets/atlases/` may be 32 MB (others stay 8 MB).
+Such a PNG is refused unless its header gives at most 4096 by 4096. A cel path must be in
+the drawing's own folder. The guest channel's read limit was already larger than this, so
+what an unauthenticated request can make the host read did not grow (a known gap).
+
+**Decisions.** A new file per stroke instead of saving after a pause, so one stroke is one
+undo step. Uploads no longer re-read every project file, which clashed with pending saves.
+
+**Risks.** Old cel files are never deleted, so a painted project grows with every stroke.
+Painting at 2048 px and above was not tried; encoding time and history size are unmeasured.
+No selection tool here. Two people painting the same cel clash.
+
+**Tests.** `pixels.test.ts`, `studio.test.ts`. By hand in a browser at 512 px: new drawing,
+quick strokes, duplicate frame, eraser, undo. Not tried: softness by eye at large sizes,
+fill, layers, a guest, a game drawing the result.

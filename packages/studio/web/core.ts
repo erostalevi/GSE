@@ -253,11 +253,17 @@ export function createProject(onChange: () => void) {
     },
     create: (path: string, value: unknown) => write(path, typeof value === "string" ? value : stringify(value) + "\n"),
     write,
+    /** Stores a picture or sound. Only the file list changes, so pending edits are left alone. */
     async upload(path: string, file: Blob) {
-      await api("PUT", `file?path=${encodeURIComponent(path)}`, file);
-      images.delete(path);
-      versions.set(path, (versions.get(path) ?? 0) + 1);
-      await load();
+      const done = writing.then(async () => {
+        await api("PUT", `file?path=${encodeURIComponent(path)}`, file);
+        images.delete(path);
+        versions.set(path, (versions.get(path) ?? 0) + 1);
+        overview = await api<Overview>("GET", "project");
+        onChange();
+      });
+      writing = done.catch(() => {});
+      await done;
     },
     undo: () => step(done, undone, "after", "before"),
     redo: () => step(undone, done, "before", "after"),
