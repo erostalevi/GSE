@@ -124,3 +124,13 @@ table.keys { border-collapse: collapse; width: max-content; align-self: flex-sta
 table.keys th, table.keys td { padding: 3px 8px; text-align: left; border-bottom: 1px solid #2c2c3b; }
 table.keys input { width: 22ch; }
 table.keys .row { gap: 4px; flex-wrap: nowrap; }
+
+header button, header .logo, header strong { white-space: nowrap; }
+.tabs.modes { width: 180px; flex: none; }
+.swatches { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; max-height: 120px; overflow: auto; }
+button.swatch { width: 26px; height: 26px; border: 2px solid var(--line); }
+button.swatch[aria-pressed=true] { border-color: var(--sel); }
+.float.tools button, .float.zoom button { white-space: nowrap; }
+input.swatch { width: 26px; height: 26px; padding: 0; cursor: pointer; }
+/* The top bar has to keep Play on screen in a narrow window. */
+@media (max-width: 1500px) { header { gap: 8px; } header .wide { display: none; } header nav { margin-left: 0; } header nav button { padding: 0 10px; } }

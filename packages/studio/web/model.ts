@@ -6,20 +6,20 @@ export type Cell = [number, number];
 export const readLayer = (rows: readonly string[]): number[][] => rows.map((row) => row.split(",").map(Number));
 export const writeLayer = (grid: number[][]): string[] => grid.map((row) => row.join(","));
 
-const inside = (grid: number[][], [x, y]: Cell) => y >= 0 && y < grid.length && x >= 0 && x < grid[0].length;
+const inside = (grid: unknown[][], [x, y]: Cell) => y >= 0 && y < grid.length && x >= 0 && x < grid[0].length;
 
-export function paint(grid: number[][], cell: Cell, tile: number): void {
+export function paint<T>(grid: T[][], cell: Cell, tile: T): void {
   if (inside(grid, cell)) grid[cell[1]][cell[0]] = tile;
 }
 
-export function paintRect(grid: number[][], a: Cell, b: Cell, tile: number): void {
+export function paintRect<T>(grid: T[][], a: Cell, b: Cell, tile: T): void {
   for (let y = Math.min(a[1], b[1]); y <= Math.max(a[1], b[1]); y++) {
     for (let x = Math.min(a[0], b[0]); x <= Math.max(a[0], b[0]); x++) paint(grid, [x, y], tile);
   }
 }
 
 /** Replaces the connected area that has the same tile as the start. */
-export function fill(grid: number[][], start: Cell, tile: number): void {
+export function fill<T>(grid: T[][], start: Cell, tile: T): void {
   if (!inside(grid, start)) return;
   const from = grid[start[1]][start[0]];
   if (from === tile) return;
@@ -87,7 +87,7 @@ export function renameScript(data: unknown, from: string, to: string): boolean {
 }
 
 /** Paints every cell between two points, so a quick drag leaves no gaps. */
-export function paintLine(grid: number[][], [ax, ay]: Cell, [bx, by]: Cell, tile: number) {
+export function paintLine<T>(grid: T[][], [ax, ay]: Cell, [bx, by]: Cell, tile: T) {
   const steps = Math.max(Math.abs(bx - ax), Math.abs(by - ay), 1);
   for (let i = 0; i <= steps; i++) paint(grid, [Math.round(ax + ((bx - ax) * i) / steps), Math.round(ay + ((by - ay) * i) / steps)], tile);
 }

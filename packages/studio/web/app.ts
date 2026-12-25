@@ -10,6 +10,8 @@ export interface View {
   main: Node;
   right?: Node[];
   status?: (string | Node)[];
+  /** Controls of the screen, shown in the top bar. */
+  header?: Node[];
   stage?: boolean;
 }
 

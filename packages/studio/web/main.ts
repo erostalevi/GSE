@@ -13,7 +13,7 @@ import { openGit, openHistory } from "./history.ts";
 import { openInvite, refreshCollab, startPresence, status } from "./invite.ts";
 import { levelKey, levelView } from "./level.ts";
 import { playView, stopPlaying, forgetGame } from "./play.ts";
-import { spritesView } from "./sprites.ts";
+import { spriteKey, spritesView } from "./sprites.ts";
 import { startView } from "./start.ts";
 
 const header = h("header");
@@ -76,8 +76,9 @@ async function boot() {
         onClick: (e: MouseEvent) => (e.metaKey || e.ctrlKey ? app.popOut(tab) : app.go(tab)),
         onContextmenu: (e: MouseEvent) => (e.preventDefault(), menu(e.clientX, e.clientY, tab, [{ label: "Open in new window", run: () => app.popOut(tab) }])),
       }, tab))),
-      h("button", { class: "outline", title: "Open this screen in another window", onClick: () => app.popOut(app.tab) }, "⧉ New window"),
+      h("button", { class: "outline", title: "Open this screen in another window", onClick: () => app.popOut(app.tab) }, "⧉", h("span", { class: "wide" }, " New window")),
       h("span", { class: "grow" }),
+      ...(view.header ?? []),
       h("button", { class: "icon", "aria-label": "Undo", title: "Undo", disabled: !project.canUndo, onClick: () => project.undo() }, "↶"),
       h("button", { class: "icon", "aria-label": "Redo", title: "Redo", disabled: !project.canRedo, onClick: () => project.redo() }, "↷"),
       ...status.peers.map((p) => h("span", { class: "avatar", title: `${p.name}${p.screen ? ` · ${p.screen}` : ""}` }, p.name.slice(0, 2))),
@@ -126,6 +127,7 @@ async function boot() {
     const command = event.metaKey || event.ctrlKey;
     if (command && event.key.toLowerCase() === "z") return (event.preventDefault(), event.shiftKey ? project.redo() : project.undo());
     if (app.tab === "Level") levelKey(event);
+    if (app.tab === "Sprites") spriteKey(event);
   });
 
   // Edits made in another editor show up here.

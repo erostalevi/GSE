@@ -1,14 +1,15 @@
 /** Sheets and animations: frames, timing, anchor, named boxes and image import. */
 import { frameSize, gridSheet, looseSheet, tagColor, xmlSheet, type BoxTuple, type Sheet } from "@gse/runtime/formats";
+import { MAX_ART_SIZE } from "@gse/runtime/pixels";
 import { sheetOf, sheetPath, type App, type View } from "./app.ts";
-import { ask, askName, choose, field, h, image, item, plus, section, toast } from "./core.ts";
+import { drawingOf, drawingSheet, newArt } from "./art.ts";
+import { ask, askName, choose as select, field, h, item, menu, plus, section, toast } from "./core.ts";
+import { drawKey, drawView } from "./draw.ts";
 import { drawFrame } from "./level.ts";
+import { choose, chosen, clip, clipsSection, editSheet, frameIndex, settle, sheet, spliceFrames } from "./selection.ts";
 
 const MODES = ["Move", "Box", "Anchor"] as const;
 let app: App;
-let sheetName = "";
-let clipName = "";
-let position = 0;
 let mode: (typeof MODES)[number] = "Box";
 let tag = "body";
 let playing = false;
@@ -20,23 +21,20 @@ const SCALE = 10;
 
 const canvas = h("canvas", { class: "fill", "aria-label": "Frame" });
 
-const sheet = () => sheetOf(app, sheetName);
-const clip = () => sheet()?.clips[clipName];
-const frameIndex = () => clip()?.frames[position] ?? clip()?.frames[0] ?? position;
-const edit = (change: (s: Sheet) => void) => void app.project.edit<Sheet>(sheetPath(sheetName), change);
+const edit = (change: (s: Sheet) => void) => void editSheet(app, change);
 
 /** Where the anchor is drawn, in canvas pixels. */
 const origin = (): [number, number] => [canvas.width / 2, canvas.height * 0.7];
 
 function draw() {
-  const data = app && sheet();
+  const data = app && sheet(app);
   const rect = canvas.getBoundingClientRect();
   if (!data || !rect.width) return;
   canvas.width = rect.width;
   canvas.height = rect.height;
   const context = canvas.getContext("2d")!;
   context.imageSmoothingEnabled = false;
-  const frame = data.frames[frameIndex()];
+  const frame = data.frames[frameIndex(app)];
   if (!frame) return;
   const [ox, oy] = origin();
   const [width, height] = frameSize(data, frame);
@@ -44,9 +42,9 @@ function draw() {
   const ay = Math.round(height * data.anchor[1]);
   context.translate(ox, oy);
   context.scale(SCALE, SCALE);
-  const frames = clip()?.frames ?? [];
+  const frames = clip(app)?.frames ?? [];
   if (onion && frames.length > 1) {
-    const before = data.frames[frames[(position + frames.length - 1) % frames.length]];
+    const before = data.frames[frames[(chosen.position + frames.length - 1) % frames.length]];
     context.globalAlpha = 0.3;
     const [w, h] = frameSize(data, before);
     drawFrame(context, data, before, -Math.round(w * data.anchor[0]), -Math.round(h * data.anchor[1]), draw);
@@ -71,7 +69,7 @@ function draw() {
   context.stroke();
 }
 
-/** Pixel position relative to the anchor. */
+/** Pixel chosen.position relative to the anchor. */
 function local(event: MouseEvent): [number, number] {
   const rect = canvas.getBoundingClientRect();
   const [ox, oy] = origin();
@@ -82,8 +80,8 @@ const boxFrom = ([ax, ay]: [number, number], [bx, by]: [number, number]): BoxTup
 canvas.addEventListener("pointerdown", (event) => {
   if (mode === "Move") return;
   if (mode === "Anchor") {
-    const data = sheet()!;
-    const frame = data.frames[frameIndex()];
+    const data = sheet(app)!;
+    const frame = data.frames[frameIndex(app)];
     const [x, y] = local(event);
     return edit((s) => (s.anchor = [
       Math.round((data.anchor[0] + x / frameSize(data, frame)[0]) * 100) / 100,
@@ -104,7 +102,7 @@ canvas.addEventListener("pointerup", (event) => {
   dragging = null;
   preview = null;
   // A click without dragging removes the box with this tag.
-  edit((s) => setBox(s, frameIndex(), tag, box[2] < 1 || box[3] < 1 ? null : box));
+  edit((s) => setBox(s, frameIndex(app), tag, box[2] < 1 || box[3] < 1 ? null : box));
 });
 
 /** A frame has at most one box of each tag here; null removes it. */
@@ -118,11 +116,11 @@ new ResizeObserver(() => draw()).observe(canvas);
 
 function play() {
   clearInterval(timer);
-  const current = clip();
+  const current = clip(app);
   if (playing && current) {
     timer = setInterval(() => {
       if (app.tab !== "Sprites") return clearInterval(timer);
-      position = (position + 1) % (clip()?.frames.length || 1);
+      chosen.position = (chosen.position + 1) % (clip(app)?.frames.length || 1);
       draw();
     }, 1000 / current.fps);
   }
@@ -168,8 +166,8 @@ async function importFiles(files: File[]) {
       data = looseSheet(list);
     }
     await app.project.create(sheetPath(name), data);
-    sheetName = name;
-    clipName = "";
+    chosen.sheet = name;
+    chosen.clip = "";
     app.render();
   } catch (error) {
     toast((error as Error).message, true);
@@ -181,19 +179,8 @@ const picker = h("input", { type: "file", multiple: true, accept: ".png,.jpg,.jp
   picker.value = "";
 } });
 
-/** Moves frame events along when frames are moved or removed. */
-function spliceFrames(clip: Sheet["clips"][string], at: number, remove: number, insertFrom?: number) {
-  const items = clip.frames.map((frame, i) => ({ frame, event: clip.events?.[i] }));
-  if (insertFrom === undefined) items.splice(at, remove);
-  else items.splice(at, 0, ...items.splice(insertFrom, 1));
-  clip.frames = items.map((i) => i.frame);
-  const events = Object.fromEntries(items.flatMap((item, i) => (item.event ? [[String(i), item.event]] : [])));
-  if (Object.keys(events).length) clip.events = events;
-  else delete clip.events;
-}
-
 function strip(data: Sheet) {
-  const current = clip();
+  const current = clip(app);
   const shownFrames = current ? current.frames : data.frames.map((_, i) => i);
   const buttons = shownFrames.map((index, n) => {
     const frame = data.frames[index];
@@ -201,79 +188,105 @@ function strip(data: Sheet) {
     const small = h("canvas", { width, height });
     const paint = () => drawFrame(small.getContext("2d")!, data, frame, 0, 0, paint);
     paint();
-    return h("button", { "aria-pressed": String(n === position), draggable: "true",
-      onClick: () => ((position = n), app.render()),
+    return h("button", { "aria-pressed": String(n === chosen.position), draggable: "true",
+      onClick: () => ((chosen.position = n), app.render()),
       onDragstart: (e: DragEvent) => e.dataTransfer?.setData("text/plain", String(n)),
       onDragover: (e: DragEvent) => e.preventDefault(),
       onDrop: (e: DragEvent) => {
         e.preventDefault();
         const from = Number(e.dataTransfer?.getData("text/plain"));
-        if (current && Number.isInteger(from)) edit((s) => spliceFrames(s.clips[clipName], n, 0, from));
+        if (current && Number.isInteger(from)) edit((s) => spliceFrames(s.clips[chosen.clip], n, 0, from));
       },
     }, small, String(n + 1));
   });
   return h("div", { class: "strip" }, buttons, current && plus("Add frame", () => {
-    const choice = Number(prompt(`Frame number to add (1 to ${data.frames.length})`, String(frameIndex() + 2)));
-    if (Number.isInteger(choice) && choice >= 1 && choice <= data.frames.length) edit((s) => s.clips[clipName].frames.push(choice - 1));
+    const choice = Number(prompt(`Frame number to add (1 to ${data.frames.length})`, String(frameIndex(app) + 2)));
+    if (Number.isInteger(choice) && choice >= 1 && choice <= data.frames.length) edit((s) => s.clips[chosen.clip].frames.push(choice - 1));
   }), current && current.frames.length > 1 && h("button", { onClick: () => {
-    const at = position;
-    position = 0;
-    edit((s) => spliceFrames(s.clips[clipName], at, 1));
+    const at = chosen.position;
+    chosen.position = 0;
+    edit((s) => spliceFrames(s.clips[chosen.clip], at, 1));
   } }, "Remove frame"));
+}
+
+const MODE_TABS = ["Draw", "Frames", "Atlas"] as const;
+let screen: (typeof MODE_TABS)[number] = "Draw";
+
+async function newDrawing() {
+  const name = await askName("Name of the new sprite");
+  if (!name) return;
+  if (app.project.text(sheetPath(name)) !== undefined || app.project.text(`art/${name}.art.json`) !== undefined) return toast("That sprite exists already", true);
+  const cell = await ask("Size in pixels, e.g. 16 or 32x48", "16", "Create");
+  if (cell === null) return;
+  const [w, h = w] = cell.split("x").map(Number);
+  if (![w, h].every((n) => Number.isInteger(n) && n >= 1 && n <= MAX_ART_SIZE)) return toast(`A size is 1 to ${MAX_ART_SIZE}`, true);
+  const art = newArt(w, h);
+  if (await app.project.create(`art/${name}.art.json`, art)) await app.project.create(sheetPath(name), drawingSheet(`art/${name}.art.json`, art));
+  choose(name);
+  screen = "Draw";
+  app.render();
+}
+
+export function spriteKey(event: KeyboardEvent) {
+  if (app && screen === "Draw") drawKey(app, event);
 }
 
 export function spritesView(target: App): View {
   app = target;
-  const sheets = app.project.list("sheets", ".sheet.json");
-  if (!sheets.includes(sheetName)) sheetName = sheets[0] ?? "";
-  const data = sheet();
+  const sheets = settle(app);
+  const data = sheet(app);
   const clips = Object.keys(data?.clips ?? {});
-  if (!clips.includes(clipName)) clipName = clips[0] ?? "";
-  if (position >= (clip()?.frames.length ?? data?.frames.length ?? 1)) position = 0;
-  const left = [
-    section("Sprites", plus("Import images", () => picker.click()), picker,
-      sheets.map((name) => item(name, name === sheetName, () => ((sheetName = name), (clipName = ""), (position = 0), app.render()), `clips ${Object.keys(sheetOf(app, name)?.clips ?? {}).length}`))),
-    section("Clips", plus("New animation", async () => {
-      const name = await askName("Name of the new animation");
-      if (name) (clipName = name), edit((s) => (s.clips[name] = { frames: [frameIndex()], fps: 10, mode: "loop" }));
-    }), clips.map((name) => item(name, name === clipName, () => ((clipName = name), (position = 0), play(), app.render()), `${data!.clips[name].frames.length} fr`))),
+  const list = section("Sprites", plus("New sprite", () => {
+    const at = document.activeElement!.getBoundingClientRect();
+    menu(at.left, at.bottom, null, [{ label: "New drawing", run: () => void newDrawing() }, { label: "Import images", run: () => picker.click() }]);
+  }), picker, sheets.map((name) => {
+    const frame = drawingOf(sheetOf(app, name)) ? sheetOf(app, name)!.frames[0] : undefined;
+    return item(name, name === chosen.sheet, () => (choose(name), app.render()), frame ? `${frame.w}×${frame.h}` : `clips ${Object.keys(sheetOf(app, name)?.clips ?? {}).length}`);
+  }));
+  const header = [
+    h("div", { class: "tabs modes" }, MODE_TABS.filter((m) => m !== "Atlas").map((m) => h("button", { "aria-pressed": String(screen === m), onClick: () => ((screen = m), app.render()) }, m))),
+    h("button", { class: "outline", onClick: () => void newDrawing() }, "New sprite"),
   ];
+  if (screen === "Draw" && data && drawingOf(data) && app.project.data(drawingOf(data)!)) return { ...drawView(app, [list]), header };
+  const left = [list, clipsSection(app, () => (play(), app.render()))];
   if (!data) {
-    return { left, main: h("div", { class: "center" }, h("h1", {}, "No sprites yet"), h("div", { class: "dim" }, "Import PNG images, a sprite sheet, or a pack with its XML atlas."), h("button", { class: "primary", onClick: () => picker.click() }, "Import images")) };
+    return { header, left, main: h("div", { class: "center" }, h("h1", {}, "No sprites yet"), h("div", { class: "dim" }, "Draw one, or import PNG images, a sprite sheet, or a pack with its XML atlas."), h("button", { class: "primary", onClick: () => void newDrawing() }, "New sprite"), h("button", { class: "primary", onClick: () => picker.click() }, "Import images")) };
   }
-  const current = clip();
-  const frame = data.frames[frameIndex()];
+  const current = clip(app);
+  const frame = data.frames[frameIndex(app)];
   const tools = h("div", { class: "float tools" }, MODES.map((m) => h("button", { "aria-pressed": String(mode === m), onClick: () => ((mode = m), app.render()) }, m)),
     h("button", { onClick: () => ((playing = !playing), play(), app.render()) }, playing ? "Stop" : "Play"));
   const tags = [...new Set(["body", tag, ...data.frames.flatMap((f) => f.boxes?.map((b) => b.tag) ?? [])])];
-  const chosen = frame?.boxes?.find((b) => b.tag === tag)?.box;
+  const boxed = frame?.boxes?.find((b) => b.tag === tag)?.box;
   const boxSection = () => section("Boxes · frame", plus("New tag", async () => {
     const name = await askName("Name of the new tag");
     if (name && /^[A-Za-z0-9_-]+$/.test(name)) (tag = name), (mode = "Box"), app.render();
   }),
     tags.map((name) => item(name, name === tag, () => ((tag = name), (mode = "Box"), app.render()), frame?.boxes?.some((b) => b.tag === name) ? "●" : "")),
-    !chosen && h("div", { class: "dim" }, `Pick Box and drag on the frame.`),
-    chosen && ["x", "y", "w", "h"].map((label, n) => field(label, chosen[n], (v) => edit((s) => {
-      const next = [...chosen] as BoxTuple;
+    !boxed && h("div", { class: "dim" }, `Pick Box and drag on the frame.`),
+    boxed && ["x", "y", "w", "h"].map((label, n) => field(label, boxed[n], (v) => edit((s) => {
+      const next = [...boxed] as BoxTuple;
       next[n] = v;
-      setBox(s, frameIndex(), tag, next);
+      setBox(s, frameIndex(app), tag, next);
     }))),
-    chosen && current && h("button", { class: "outline", onClick: () => edit((s) => { for (const i of s.clips[clipName].frames) setBox(s, i, tag, chosen); }) }, "Apply to all frames"));
+    boxed && current && h("button", { class: "outline", onClick: () => edit((s) => { for (const i of s.clips[chosen.clip].frames) setBox(s, i, tag, boxed); }) }, "Apply to all frames"));
+  if (screen === "Draw") return { header, left, main: h("div", { class: "center" }, h("h1", {}, "This sprite is made of PNG images"), h("div", { class: "dim" }, "Frames shows its animations, anchor and boxes."), h("button", { class: "primary", onClick: () => ((screen = "Frames"), app.render()) }, "Frames")) };
   requestAnimationFrame(draw);
   return {
+    header,
     left,
     main: h("div", { class: "code" }, h("div", { class: "editor", style: "position:relative" }, canvas, tools), strip(data)),
     right: [
       current ? section("Clip", null,
-        field("fps", current.fps, (v) => (edit((s) => (s.clips[clipName].fps = v)), setTimeout(play, 50)), { min: 0.1, max: 120 }),
-        choose("mode", current.mode, ["loop", "once", "pingpong"], (v) => edit((s) => (s.clips[clipName].mode = v as "loop"))),
-        field(`event on frame ${position + 1}`, current.events?.[position] ?? "", (v) => edit((s) => {
-          const events = { ...s.clips[clipName].events };
+        field("fps", current.fps, (v) => (edit((s) => (s.clips[chosen.clip].fps = v)), setTimeout(play, 50)), { min: 0.1, max: 120 }),
+        select("mode", current.mode, ["loop", "once", "pingpong"], (v) => edit((s) => (s.clips[chosen.clip].mode = v as "loop"))),
+        field(`event on frame ${chosen.position + 1}`, current.events?.[chosen.position] ?? "", (v) => edit((s) => {
+          const events = { ...s.clips[chosen.clip].events };
           const name = String(v).trim();
-          if (/^[A-Za-z_]\w*$/.test(name)) events[position] = name;
-          else delete events[position];
-          if (Object.keys(events).length) s.clips[clipName].events = events;
-          else delete s.clips[clipName].events;
+          if (/^[A-Za-z_]\w*$/.test(name)) events[chosen.position] = name;
+          else delete events[chosen.position];
+          if (Object.keys(events).length) s.clips[chosen.clip].events = events;
+          else delete s.clips[chosen.clip].events;
         })),
         h("label", { class: "field" }, h("span", {}, "Onion skin"), h("input", { type: "checkbox", checked: onion, onChange: () => ((onion = !onion), draw()) }))) : h("div", { class: "dim" }, "Add an animation with +."),
       boxSection(),

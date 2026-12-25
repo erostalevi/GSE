@@ -455,3 +455,30 @@ refused until step S4. `scale` other than 1 is unit tested for sizes only, not l
 
 **Tests.** `pixels.test.ts`, `studio.test.ts`. Checked in a browser: the flag animates in the
 game and shows in Studio's level and sprite screens.
+
+## Draw screen (sprite creator, step S2)
+
+**Objective.** Draw and animate pixel art inside Studio. Sprites tab, `Draw`.
+
+**What it does.** New sprite (name and size), pencil, eraser, line, rect (shift fills), fill,
+pick (or alt click), select and move, `mirrorX`, `mirrorY`, brush size 1 to 16, palette with
+`.hex`/`.gpl` import, layers (right click: rename, hide, move, delete), frames (add,
+duplicate, drag to order, right click to take out of a clip), onion skin, previews, tile
+3×3, `scale` and `smooth`. `Frames` is the screen there was before.
+
+**Files.** `studio/web/art.ts` (rules, tested), `draw.ts` (screen), `selection.ts` (chosen
+sheet, clip and frame, shared by both screens), `sprites.ts`, `model.ts` (painting is now
+generic over the cell type), `main.ts` and `app.ts` (a screen can add top bar controls),
+`style.css`.
+
+**Decisions.** One stroke is one save and one undo step. Frames are only ever appended to a
+drawing; removing one takes it out of the clip, so it stays in the file. The top bar hides
+the words "New window" under 1500 px so Play stays on screen. A colour picker sits after
+the swatches, which the mock-up did not have.
+
+**Risks.** Adding a frame changes two files, so undoing it takes two steps. A drawing keeps
+at most 256 frames and there is no way yet to delete one for good. Read only guests are
+stopped by the service; the tools are not greyed out. Not tried with two people drawing.
+
+**Tests.** `art.test.ts`. By hand in a browser: new sprite, pencil, rect, mirror, fill,
+layer, duplicate frame, undo.
