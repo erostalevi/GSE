@@ -489,13 +489,13 @@ export function levelView(target: App): View {
         choose("music", level.music ?? "", ["", ...app.project.overview.files.filter((f) => /\.(ogg|mp3|wav)$/.test(f))], (v) => void editLevel(app, (l) => (v ? (l.music = v) : delete l.music))),
         field("gravity", level.gravity ?? 900, (v) => void editLevel(app, (l) => (l.gravity = v)), { min: -10000, max: 10000 }),
         h("button", { class: "outline", onClick: () => void addLevelScript() }, level.code ? "Open level script" : "Add level script")),
-      level.spawns.length ? section("Spawns", null, level.spawns.map((spawn, n) =>
+      ...(level.spawns.length ? [section("Spawns", null, level.spawns.map((spawn, n) =>
         field(`p${n + 1} name`, spawn.name ?? "", (v: string) => void editLevel(app, (at) => {
           // Only names the file format accepts.
           const name = v.replace(/[^A-Za-z0-9_ .-]/g, "").slice(0, 40);
           if (name) at.spawns[n].name = name;
           else delete at.spawns[n].name;
-        })))) : null,
+        }))))] : []),
     ],
     status: ["drag empty space to pan · right click: play from here", h("span", { id: "cursor" }), `grid ${level.tileSize}px`],
   };
