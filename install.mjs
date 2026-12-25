@@ -7,7 +7,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 
 const RELEASES = "https://github.com/erostalevi/GSE/releases/download";
 const home = process.env.GSE_HOME ?? join(homedir(), ".gse");
@@ -56,9 +56,22 @@ function writeHost(source, key, data) {
   chmodSync(path, 0o755);
 }
 
+/** Rust is often installed without `cargo` on the PATH (Homebrew's rustup, for one). */
+function findCargo() {
+  const works = () => spawnSync("cargo --version", { shell: true, stdio: "ignore" }).status === 0;
+  if (works()) return true;
+  process.env.PATH = `${process.env.PATH}${delimiter}${join(homedir(), ".cargo", "bin")}`;
+  if (works()) return true;
+  const found = spawnSync("rustup which cargo", { shell: true, encoding: "utf8" });
+  if (found.status !== 0) return false;
+  // The toolchain's own folder also has the `rustc` that cargo calls.
+  process.env.PATH = `${dirname(found.stdout.trim())}${delimiter}${process.env.PATH}`;
+  return works();
+}
+
 /** Without a published binary, compile it when Rust is available. */
 function buildHost(source) {
-  if (spawnSync("cargo --version", { shell: true, stdio: "ignore" }).status !== 0) return false;
+  if (!findCargo()) return false;
   console.log("Compiling the window host (first time only takes a few minutes)...");
   run("cargo build --release --locked", join(source, "host"));
   writeHost(source, platform, readFileSync(join(source, "host", "target", "release", hostFile)));

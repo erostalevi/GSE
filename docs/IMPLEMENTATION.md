@@ -138,3 +138,17 @@ a page are not supported.
 **Tests.** `cli/test/webBundle.test.ts`; by hand, the brawler on a page with other content:
 drawn in the canvas, moves after a click, page does not scroll. Recommended: a browser test
 of sizing and input, and a try on phones (there are no touch controls).
+
+## Installer: finding Rust
+
+**Problem.** With no published release, `install.mjs` compiles the window host, but only looked
+for `cargo` on the PATH. A Mac with Homebrew's rustup has Rust and no `cargo` there, so the
+install stopped and left no `gse` command.
+
+**Change.** `install.mjs` also looks in `~/.cargo/bin` and asks `rustup which cargo`.
+
+**Still open.** Without Rust the one line install fails until a release with window hosts is
+published (push a `v*` tag).
+
+**Tests.** By hand: a clean install into an empty `GSE_HOME` on macOS arm64 with `cargo` off the
+PATH. Not tried on Windows.
