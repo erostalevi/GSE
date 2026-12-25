@@ -6,14 +6,14 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import { compile, EVENTS, setTunable, type Emitted, type Problem, type ScriptMeta } from "@gse/compile";
-import { parseEffects, parseFighter, parseLevel, parseObjectType, parseSheet, stringify } from "@gse/runtime/formats";
+import { parseEffects, parseInput, parseLevel, parseObjectType, parseSheet, stringify } from "@gse/runtime/formats";
 
 export const MAX_BYTES = 8 * 1024 * 1024;
 
 const DATA = [
   { folder: "levels", suffix: ".level.json", parse: parseLevel },
   { folder: "objects", suffix: ".object.json", parse: parseObjectType },
-  { folder: "fighters", suffix: ".fighter.json", parse: parseFighter },
+  { folder: "input", suffix: ".input.json", parse: parseInput },
   { folder: "sheets", suffix: ".sheet.json", parse: parseSheet },
   { folder: "fx", suffix: ".fx.json", parse: parseEffects },
 ] as const;
@@ -44,21 +44,16 @@ export function kindOf(path: string): FileKind {
 
 /** The values each built in event hands to its function. */
 const PARAMETERS: Partial<Record<(typeof EVENTS)[number], string>> = {
-  onTouch: "other", onLeft: "other", onUse: "player", onHit: "info", onBump: "side", onAttack: "move",
-  onStrike: "target", onKnockout: "stocks", onWin: "player", onAnimationEnd: "clip",
+  onTouch: "other", onLeft: "other", onUse: "player", onClick: "player", onOverlap: "other, mine, theirs", onBump: "side",
+  onAnimationEnd: "clip",
 };
 
 /** Which built in events an object can get. */
-export function builtInEvents(type: { body: "none" | "sensor" | "dynamic"; fighter?: string; sheet?: string }) {
-  const fighter = !!type.fighter;
-  const solid = fighter || type.body !== "none";
-  const moving = fighter || type.body === "dynamic";
+export function builtInEvents(type: { body: "none" | "sensor" | "dynamic"; sheet?: string }) {
   const never = new Set<string>([
-    ...(solid ? [] : ["onTouch", "onLeft", "onUse", "onHit"]),
-    ...(moving ? [] : ["onLand", "onBump"]),
-    ...(fighter ? ["onOutOfBounds"] : ["onJump", "onAttack", "onStrike", "onKnockout"]),
-    ...(solid ? [] : ["onOutOfBounds"]),
-    ...(type.sheet ? [] : ["onAnimationEnd"]),
+    ...(type.body === "none" ? ["onTouch", "onLeft", "onUse", "onOutOfBounds"] : []),
+    ...(type.body === "dynamic" ? [] : ["onLand", "onBump"]),
+    ...(type.sheet ? [] : ["onAnimationEnd", "onOverlap"]),
   ]);
   return EVENTS.filter((name) => !never.has(name));
 }

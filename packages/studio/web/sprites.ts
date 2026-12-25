@@ -1,15 +1,16 @@
-/** Sheets and animations: frames, timing, anchor, hurt and hit boxes, and image import. */
-import { gridSheet, looseSheet, xmlSheet, type BoxTuple, type Sheet } from "@gse/runtime/formats";
+/** Sheets and animations: frames, timing, anchor, named boxes and image import. */
+import { gridSheet, looseSheet, tagColor, xmlSheet, type BoxTuple, type Sheet } from "@gse/runtime/formats";
 import { sheetOf, sheetPath, type App, type View } from "./app.ts";
 import { ask, askName, choose, field, h, image, item, plus, section, toast } from "./core.ts";
 import { drawFrame } from "./level.ts";
 
-const MODES = ["Move", "Hurtbox", "Hitbox", "Anchor"] as const;
+const MODES = ["Move", "Box", "Anchor"] as const;
 let app: App;
 let sheetName = "";
 let clipName = "";
 let position = 0;
-let mode: (typeof MODES)[number] = "Hurtbox";
+let mode: (typeof MODES)[number] = "Box";
+let tag = "body";
 let playing = false;
 let onion = false;
 let dragging: [number, number] | null = null;
@@ -53,14 +54,15 @@ function draw() {
   context.lineWidth = 1 / SCALE;
   context.strokeStyle = "#2c2c3b";
   context.strokeRect(-ax, -ay, frame.w, frame.h);
-  const boxes = (list: BoxTuple[] | undefined, color: string) => {
-    context.strokeStyle = color;
-    context.fillStyle = `${color}33`;
-    for (const [x, y, w, h] of list ?? []) context.fillRect(x, y, w, h), context.strokeRect(x, y, w, h);
+  const box = (name: string, [x, y, w, h]: BoxTuple) => {
+    context.strokeStyle = context.fillStyle = tagColor(name);
+    context.globalAlpha = name === tag ? 0.3 : 0.12;
+    context.fillRect(x, y, w, h);
+    context.globalAlpha = 1;
+    context.strokeRect(x, y, w, h);
   };
-  boxes(frame.hurt, "#5fd0c5");
-  boxes(frame.hit, "#ff7a70");
-  if (preview) boxes([preview], mode === "Hitbox" ? "#ff7a70" : "#5fd0c5");
+  for (const item of frame.boxes ?? []) box(item.tag, item.box);
+  if (preview) box(tag, preview);
   context.strokeStyle = "#ffb03a";
   context.beginPath();
   context.moveTo(-1.5, 0), context.lineTo(1.5, 0), context.moveTo(0, -1.5), context.lineTo(0, 1.5);
@@ -99,14 +101,17 @@ canvas.addEventListener("pointerup", (event) => {
   const box = boxFrom(dragging, local(event));
   dragging = null;
   preview = null;
-  const key = mode === "Hitbox" ? "hit" : "hurt";
-  // A click without dragging removes the boxes.
-  edit((s) => {
-    const frame = s.frames[frameIndex()];
-    if (box[2] < 1 || box[3] < 1) delete frame[key];
-    else frame[key] = [box];
-  });
+  // A click without dragging removes the box with this tag.
+  edit((s) => setBox(s, frameIndex(), tag, box[2] < 1 || box[3] < 1 ? null : box));
 });
+
+/** A frame has at most one box of each tag here; null removes it. */
+function setBox(s: Sheet, index: number, name: string, box: BoxTuple | null) {
+  const frame = s.frames[index];
+  const others = (frame.boxes ?? []).filter((b) => b.tag !== name);
+  frame.boxes = box ? [...others, { tag: name, box: [...box] as BoxTuple }] : others;
+  if (!frame.boxes.length) delete frame.boxes;
+}
 new ResizeObserver(() => draw()).observe(canvas);
 
 function play() {
@@ -237,13 +242,20 @@ export function spritesView(target: App): View {
   const frame = data.frames[frameIndex()];
   const tools = h("div", { class: "float tools" }, MODES.map((m) => h("button", { "aria-pressed": String(mode === m), onClick: () => ((mode = m), app.render()) }, m)),
     h("button", { onClick: () => ((playing = !playing), play(), app.render()) }, playing ? "Stop" : "Play"));
-  const boxFields = (key: "hurt" | "hit") => {
-    const box = frame[key]?.[0];
-    return section(`${key}box · frame`, null,
-      !box && h("div", { class: "dim" }, `Pick ${key === "hit" ? "Hitbox" : "Hurtbox"} and drag on the frame.`),
-      box && ["x", "y", "w", "h"].map((label, n) => field(label, box[n], (v) => edit((s) => (s.frames[frameIndex()][key]![0][n] = v)))),
-      box && current && h("button", { class: "outline", onClick: () => edit((s) => { for (const i of s.clips[clipName].frames) s.frames[i][key] = [[...box] as BoxTuple]; }) }, "Apply to all frames"));
-  };
+  const tags = [...new Set(["body", tag, ...data.frames.flatMap((f) => f.boxes?.map((b) => b.tag) ?? [])])];
+  const chosen = frame?.boxes?.find((b) => b.tag === tag)?.box;
+  const boxSection = () => section("Boxes · frame", plus("New tag", async () => {
+    const name = await askName("Name of the new tag");
+    if (name && /^[A-Za-z0-9_-]+$/.test(name)) (tag = name), (mode = "Box"), app.render();
+  }),
+    tags.map((name) => item(name, name === tag, () => ((tag = name), (mode = "Box"), app.render()), frame?.boxes?.some((b) => b.tag === name) ? "●" : "")),
+    !chosen && h("div", { class: "dim" }, `Pick Box and drag on the frame.`),
+    chosen && ["x", "y", "w", "h"].map((label, n) => field(label, chosen[n], (v) => edit((s) => {
+      const next = [...chosen] as BoxTuple;
+      next[n] = v;
+      setBox(s, frameIndex(), tag, next);
+    }))),
+    chosen && current && h("button", { class: "outline", onClick: () => edit((s) => { for (const i of s.clips[clipName].frames) setBox(s, i, tag, chosen); }) }, "Apply to all frames"));
   requestAnimationFrame(draw);
   return {
     left,
@@ -261,10 +273,9 @@ export function spritesView(target: App): View {
           else delete s.clips[clipName].events;
         })),
         h("label", { class: "field" }, h("span", {}, "Onion skin"), h("input", { type: "checkbox", checked: onion, onChange: () => ((onion = !onion), draw()) }))) : h("div", { class: "dim" }, "Add an animation with +."),
-      boxFields("hurt"),
-      boxFields("hit"),
+      boxSection(),
     ],
-    status: ["boxes are per frame · px from the anchor · click without dragging to clear"],
+    status: ['boxes are per frame · onOverlap(other, mine, theirs) · click without dragging to clear'],
     stage: true,
   };
 }

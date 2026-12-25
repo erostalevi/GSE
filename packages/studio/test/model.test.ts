@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseLevel } from "@gse/runtime/formats";
-import { duplicateObject, fill, knockbackPath, newLevel, paintLine, paintRect, placeObject, readLayer, renameScript, uniqueName, writeLayer } from "../web/model.ts";
+import { duplicateObject, fill, newLevel, paintLine, paintRect, placeObject, readLayer, renameScript, uniqueName, writeLayer } from "../web/model.ts";
 
 test("painting stays inside the level and fill stops at other tiles", () => {
   const grid = readLayer(["0,0,0", "1,1,1", "0,0,0"]);
@@ -36,10 +36,3 @@ test("a quick drag leaves no gaps", () => {
   assert.ok([0, 1, 2, 3].every((x) => grid[0][x] === 2 || grid[1][x] === 2));
 });
 
-test("more damage throws a target further, and weight holds it back", () => {
-  const move = { damage: 10, knockback: { base: 100, growth: 2, angle: 45 } };
-  const target = { weight: 1, gravity: 900, fall: 400 };
-  const far = (percent: number, weight = 1) => knockbackPath(move, { ...target, weight }, percent).at(-1)![0];
-  assert.ok(far(0) > 0 && far(60) > far(0) && far(120) > far(60));
-  assert.ok(far(60, 2) < far(60));
-});

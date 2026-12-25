@@ -1,5 +1,5 @@
 /**
- * The brawler's game server. Vite loads the rules, so the server reads the same files and
+ * The game server. Vite loads the rules, so the server reads the same files and
  * compiles the same scripts as the game.
  */
 import { createGameServer, serverOptionsFromEnv } from "@gse/net/server";

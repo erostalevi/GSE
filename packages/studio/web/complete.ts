@@ -8,20 +8,21 @@ const list = (type: string, text: string): Completion[] =>
   });
 
 const MEMBERS: Record<string, Completion[]> = {
-  self: list("property", "x: position|y: position|vx: speed|vy: speed|w: width|h: height|facing: 1 or -1|ground: on the ground|visible|player: number or null|props|percent|stocks|id|type|play: (clip)|destroy: ()|send: (name, ...args)|damage: (amount, pushX, pushY)"),
-  level: list("property", "width|height|get: (id)|all: (type?)|win: (player)|spawn: (type, x, y)"),
+  self: list("property", "x: position|y: position|vx: speed|vy: speed|w: width|h: height|facing: 1 or -1|ground: on the ground|visible|player: number or null|props|clip: animation|gravity: scale|drop: fall through one way tiles|tint: color|id|type|play: (clip)|destroy: ()|send: (name, ...args)"),
+  level: list("property", "width|height|spawns|get: (id)|all: (type?)|end: ()|spawn: (type, x, y)"),
+  pointer: list("property", "x|y|down"),
 };
 
 const GLOBALS = [
-  ...list("variable", "self: this object|level|time: seconds|dt: seconds per step"),
-  ...list("function", "signal: () a new event|random: () 0 to 1|destroy: (object?)|after: (seconds, fn)|sound: (name)|effect: (name, at?)|shake: (amount)|button: (name)|ref: (id)"),
+  ...list("variable", "self: this object|level|pointer|time: seconds|dt: seconds per step"),
+  ...list("function", "signal: () a new event|random: () 0 to 1|destroy: (object?)|after: (seconds, fn)|sound: (name)|effect: (name, at?)|shake: (amount)|button: (name) held|pressed: (name) just now|released: (name)|axis: (negative, positive)|approach: (value, target, step)|hud: (key, text, options)|freeze: (seconds)|ref: (id)"),
   ...list("keyword", "@tunable: (label, min, max)|@watch: (label)|@shared: (scope)|@saved|@local|@synced|@every: (seconds)|@cooldown: (seconds)|@on: (event)|@event: (label)"),
 ];
 
 /** `events` are offered after "function ", as they run when named that way. */
 export function scriptCompletion(events: readonly string[]) {
   return (context: CompletionContext): CompletionResult | null => {
-    const member = context.matchBefore(/\b(self|level|other)\.\w*/);
+    const member = context.matchBefore(/\b(self|level|other|pointer)\.\w*/);
     if (member) {
       const [owner, typed] = member.text.split(".");
       return { from: member.to - typed.length, options: MEMBERS[owner === "other" ? "self" : owner], validFor: /^\w*$/ };

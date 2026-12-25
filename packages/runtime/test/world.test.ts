@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compile, EVENTS } from "../../compile/src/index.ts";
-import { parseFighter, parseLevel, parseObjectType, stringify, xmlSheet, looseSheet, parseSheet, type Level } from "../src/formats.ts";
+import { parseInput, parseLevel, parseObjectType, stringify, xmlSheet, looseSheet, parseSheet, type Level } from "../src/formats.ts";
 import { BUILT_IN, createWorld, type ScriptModule } from "../src/world.ts";
 
 async function script(file: string, source: string): Promise<ScriptModule> {
@@ -19,43 +19,64 @@ function level(objects: Level["objects"] = []): Level {
   });
 }
 const types = {
-  hero: parseObjectType({ format: 1, w: 10, h: 16, body: "dynamic", fighter: "hero" }),
+  hero: parseObjectType({ format: 1, w: 10, h: 16, body: "dynamic", player: true }),
   crate: parseObjectType({ format: 1, w: 16, h: 16, body: "sensor", code: "objects/crate" }),
   plate: parseObjectType({ format: 1, w: 16, h: 16 }),
 };
-const fighters = {
-  hero: parseFighter({
-    format: 1, speed: 100, jump: 300, gravity: 900, fall: 400, weight: 1, airJumps: 1, dash: { speed: 300, ticks: 8 },
-    clips: { idle: "idle", run: "run", jump: "jump", fall: "fall", dash: "dash", hurt: "hurt" },
-    moves: { jab: { clip: "jab", startup: 2, active: 3, recovery: 5, damage: 10, knockback: { base: 100, growth: 2, angle: 45 }, box: [4, -14, 24, 12] } },
-  }),
-};
-
-test("fighters stand, and a jab damages and launches the other", () => {
-  const world = createWorld({ level: level(), types, fighters, players: 2 });
+test("player objects are made for each player, and gravity puts them on the ground", () => {
+  const world = createWorld({ level: level(), types, players: 2 });
   for (let i = 0; i < 40; i++) world.step();
-  const [a, b] = world.state.objects;
-  assert.equal(a.y, 8 * 16 - 16);
-  assert.equal(a.facing, 1);
-  b.x = a.x + 18;
-  world.step({ 0: { attack: true } });
-  for (let i = 0; i < 6; i++) world.step({ 0: {} });
-  assert.equal(b.fighter!.percent, 10);
-  assert.ok(b.vx > 0 && b.vy < 0, "launched away and up");
-  for (let i = 0; i < 20; i++) world.step();
-  assert.equal(b.fighter!.percent, 10, "one hit per swing");
+  assert.deepEqual(world.state.objects.map((o) => [o.player, o.y, o.ground]), [[0, 8 * 16 - 16, true], [1, 8 * 16 - 16, true]]);
 });
 
-test("leaving the blast zone costs a stock, and the last one standing wins", () => {
-  const world = createWorld({ level: level(), types, fighters, players: 2, stocks: 2 });
+test("a level or an object may have no gravity", () => {
+  const flat = { ...level(), gravity: 0 };
+  const floating = { ...types, hero: parseObjectType({ format: 1, w: 10, h: 16, body: "dynamic", player: true, gravity: 0 }) };
+  for (const world of [createWorld({ level: flat, types, players: 1 }), createWorld({ level: level(), types: floating, players: 1 })]) {
+    for (let i = 0; i < 20; i++) world.step();
+    assert.equal(world.state.objects[0].y, 100);
+  }
+});
+
+test("scripts read their player's actions, write on screen and hear clicks", async () => {
+  const hero = await script("objects/hero", `
+let taps = 0;
+function onTick() { self.vx = 100 * axis("left", "right"); if (pressed("fire")) taps++; hud("taps", taps); if (released("fire")) hud("taps", ""); }
+function onClick(player: number) { hud("clicked", player + " " + pointer.x, { x: 1 }); }`);
+  const world = createWorld({ level: level(), types: { ...types, hero: { ...types.hero, code: "objects/hero" } }, scripts: { "objects/hero": hero }, players: 1 });
+  for (let i = 0; i < 40; i++) world.step();
+  const x = world.state.objects[0].x;
+  world.step({ 0: { buttons: { right: true, fire: true } } });
+  assert.ok(world.state.objects[0].x > x);
+  assert.equal(world.state.hud.taps.text, "1");
+  world.step({ 0: { buttons: {} } });
+  assert.equal(world.state.hud.taps, undefined);
+  const me = world.state.objects[0];
+  world.step({ 0: { buttons: {}, pointer: { x: me.x + 1, y: me.y + 1, down: true } } });
+  assert.deepEqual(world.state.hud.clicked, { text: `0 ${me.x + 1}`, x: 1, y: undefined, size: undefined, color: undefined, align: undefined });
+});
+
+test("named boxes report once each time they meet", async () => {
+  const sensor = await script("objects/eye", `
+@shared("Scene") let seen: string[] = [];
+function onOverlap(other, mine: string, theirs: string) { seen.push(other.id + " " + mine + " " + theirs); }`);
+  const sheet = (tag: string, box: number[]) => parseSheet({ format: 1, images: ["a.png"], frames: [{ i: 0, x: 0, y: 0, w: 8, h: 8, boxes: [{ tag, box }] }], clips: { idle: { frames: [0] } } });
+  const world = createWorld({
+    level: level([{ id: "e", type: "eye", x: 0, y: 0 }, { id: "c", type: "coin", x: 30, y: 0 }]),
+    types: {
+      eye: parseObjectType({ format: 1, w: 8, h: 8, body: "none", sheet: "eye", code: "objects/eye" }),
+      coin: parseObjectType({ format: 1, w: 8, h: 8, body: "none", sheet: "coin" }),
+    },
+    sheets: { eye: sheet("sight", [0, -8, 40, 8]), coin: sheet("item", [-4, -8, 8, 8]) },
+    scripts: { "objects/eye": sensor },
+  });
+  for (let i = 0; i < 5; i++) world.step();
+  assert.deepEqual(world.state.shared["scene:seen"], ["c sight item"]);
+  world.state.objects[1].x = 500;
   world.step();
-  const b = world.state.objects[1];
-  b.x = 5000;
+  world.state.objects[1].x = 30;
   world.step();
-  assert.deepEqual([b.fighter!.stocks, b.x, world.state.winner], [1, 130, null]);
-  b.x = 5000;
-  world.step();
-  assert.equal(world.state.winner, 0);
+  assert.equal((world.state.shared["scene:seen"] as string[]).length, 2);
 });
 
 test("each object keeps its own values; scopes share them; timers and cooldowns count ticks", async () => {
@@ -129,38 +150,31 @@ function note(name: string) { if (!seen.includes(name)) seen.push(name); }
 function onLoad() { note("onLoad"); } function onStart() { note("onStart"); } function onTick() { note("onTick"); }
 function onDestroy() { note("onDestroy"); } function onTouch() { note("onTouch"); } function onLeft() { note("onLeft"); }
 function onUse() { note("onUse"); } function onHit() { note("onHit"); } function onLand() { note("onLand"); }
-function onBump() { note("onBump"); } function onJump() { note("onJump"); } function onAttack() { note("onAttack"); }
-function onStrike() { note("onStrike"); } function onKnockout() { note("onKnockout"); } function onWin() { note("onWin"); }
+function onBump() { note("onBump"); } function onClick() { note("onClick"); } function onOverlap() { note("onOverlap"); }
 function onAnimationEnd() { note("onAnimationEnd"); } function onOutOfBounds() { note("onOutOfBounds"); }
 `);
-  const sheet = parseSheet({ format: 1, images: ["a.png"], frames: [{ i: 0, x: 0, y: 0, w: 8, h: 8 }], clips: { jab: { frames: [0], fps: 30, mode: "once" } } });
+  const sheet = parseSheet({ format: 1, images: ["a.png"], frames: [{ i: 0, x: 0, y: 0, w: 8, h: 8, boxes: [{ tag: "a", box: [-5, -16, 10, 16] }] }], clips: { idle: { frames: [0], fps: 30, mode: "once" } } });
   const walls = level([{ id: "box", type: "box", x: 0, y: 80 }]);
   walls.layers[0].rows[7] = "1," + Array(19).fill(0).join(",");
   walls.code = "objects/log";
   const world = createWorld({
     level: walls,
     types: {
-      hero: parseObjectType({ format: 1, w: 10, h: 16, body: "dynamic", fighter: "hero", code: "objects/log", sheet: "s" }),
-      box: parseObjectType({ format: 1, w: 16, h: 16, body: "dynamic", code: "objects/log" }),
+      hero: parseObjectType({ format: 1, w: 10, h: 16, body: "dynamic", player: true, code: "objects/log", sheet: "s" }),
+      box: parseObjectType({ format: 1, w: 16, h: 16, body: "dynamic", code: "objects/log", sheet: "s" }),
     },
-    fighters, sheets: { s: sheet }, scripts: { "objects/log": log }, players: 2, stocks: 1,
+    sheets: { s: sheet }, scripts: { "objects/log": log }, players: 1,
   });
-  const run = (n: number, buttons = {}) => { for (let i = 0; i < n; i++) world.step({ 0: buttons }); };
+  const run = (n: number, buttons = {}) => { for (let i = 0; i < n; i++) world.step({ 0: { buttons } }); };
   const find = (id: string) => world.state.objects.find((o) => o.id === id)!;
   run(60);
-  const [a, b, box] = [find("player-1"), find("player-2"), find("box")];
+  const [a, box] = [find("player-1"), find("box")];
   Object.assign(box, { x: a.x, y: a.y });
   run(1, { use: true });
+  world.step({ 0: { buttons: {}, pointer: { x: a.x + 1, y: a.y + 1, down: true } } });
   box.vx = -4000;
   run(2);
   box.y = 5000;
-  run(2);
-  run(1, { jump: true });
-  run(60);
-  Object.assign(b, { x: a.x + 14, y: a.y });
-  run(1, { attack: true });
-  run(30);
-  b.x = 5000;
   run(2);
   const seen = () => world.state.shared["scene:seen"] as string[];
   assert.deepEqual(BUILT_IN.filter((name) => !seen().includes(name)), ["onDestroy"]);
@@ -176,8 +190,8 @@ test("a destroyed object is told", async () => {
 
 test("same inputs, same result", () => {
   const run = () => {
-    const world = createWorld({ level: level(), types, fighters, players: 2, seed: 9 });
-    for (let i = 0; i < 300; i++) world.step({ 0: { right: i % 50 < 25, attack: i % 20 === 0 }, 1: { left: i % 40 < 20, jump: i % 33 === 0 } });
+    const world = createWorld({ level: level(), types, players: 2, seed: 9 });
+    for (let i = 0; i < 300; i++) world.step({ 0: { buttons: { right: i % 50 < 25 } }, 1: { buttons: { left: i % 40 < 20 } } });
     return world.state;
   };
   assert.deepEqual(run(), run());
@@ -187,6 +201,7 @@ test("files are checked, and importers name clips", () => {
   assert.throws(() => parseLevel({ format: 2 }), /unsupported format/);
   assert.throws(() => parseLevel({ ...level(), tileset: "../../etc" }), /not a valid name/);
   assert.throws(() => parseLevel({ ...level(), layers: [{ name: "x", kind: "solid", rows: ["1"] }] }), /rows/);
+  assert.throws(() => parseInput({ format: 1, players: [] }), /at least one player/);
   assert.throws(() => parseObjectType({ format: 1, w: 1, h: 1, events: { onTouch: [{ handler: "constructor" }] } }));
   const atlas = xmlSheet('<TextureAtlas><SubTexture name="walk_b" x="8" y="0" width="8" height="8"/><SubTexture name="walk_a" x="0" y="0" width="8" height="8"/></TextureAtlas>', "a.png");
   assert.deepEqual(atlas.clips.walk.frames, [1, 0]);
@@ -210,20 +225,6 @@ test("animation frames send their event to the one object, once per time shown",
   // Two frames at 30 a second are four ticks, so three loops.
   assert.equal(world.state.objects.find((o) => o.id === "lamp")!.x, 13);
   assert.equal(world.state.objects.find((o) => o.id === "other")!.x, 60);
-});
-
-test("an action's on hit handler runs on what it hits", async () => {
-  const mark = await script("shared/mark.gse", `export function mark() { self.props.marked = true; }`);
-  const fighter = structuredClone(fighters.hero);
-  fighter.moves.jab!.onHit = [{ handler: "mark.mark" }];
-  const world = createWorld({ level: level(), types, fighters: { hero: parseFighter(fighter) }, players: 2, scripts: { "shared/mark": mark } });
-  for (let i = 0; i < 40; i++) world.step();
-  const [a, b] = world.state.objects;
-  b.x = a.x + 18;
-  world.step({ 0: { attack: true } });
-  for (let i = 0; i < 12; i++) world.step({ 0: {} });
-  assert.equal(b.props.marked, true);
-  assert.equal(a.props.marked, undefined);
 });
 
 test("a script may keep an object in a variable", async () => {

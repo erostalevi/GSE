@@ -52,7 +52,7 @@ export interface Branch {
 const GIT = (process.env.PATH ?? "").split(delimiter).filter(isAbsolute)
   .map((dir) => join(dir, process.platform === "win32" ? "git.exe" : "git")).find(existsSync) ?? "git";
 
-/** "Read nothing", as Git spells it everywhere; Git for Windows rejects `\\\\.\\nul`. */
+/** "Read nothing", as Git spells it everywhere; Git for Windows rejects `\\.\nul`. */
 const NOTHING = "/dev/null";
 
 /** Names and messages come from guests and end up in the log that is parsed back. */

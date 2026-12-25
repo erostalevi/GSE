@@ -2,54 +2,57 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { compile } from "@gse/compile";
-import { createWorld, parseFighter, parseLevel, parseObjectType, parseSheet, type ScriptModule } from "@gse/runtime";
+import { createWorld, parseLevel, parseObjectType, parseSheet, type ScriptModule } from "@gse/runtime";
 
 const read = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 const all = <T>(folder: string, parse: (v: unknown) => T) =>
   Object.fromEntries(readdirSync(folder).map((file) => [file.split(".")[0], parse(read(`${folder}/${file}`))]));
 
 async function setup() {
-  const { code, problems } = compile(readFileSync("code/objects/spring.gse", "utf8"), "code/objects/spring.gse");
-  assert.deepEqual(problems, []);
-  const spring = (await import(`data:text/javascript,${encodeURIComponent(code)}`)).default as ScriptModule;
+  const scripts: Record<string, ScriptModule> = {};
+  for (const name of ["hero", "spring"]) {
+    const { code, problems } = compile(readFileSync(`code/objects/${name}.gse`, "utf8"), `code/objects/${name}.gse`);
+    assert.deepEqual(problems, []);
+    scripts[`objects/${name}`] = (await import(`data:text/javascript,${encodeURIComponent(code)}`)).default;
+  }
   const errors: string[] = [];
   const world = createWorld({
     level: parseLevel(read("levels/arena.level.json")),
     types: all("objects", parseObjectType),
-    fighters: all("fighters", parseFighter),
     sheets: all("sheets", parseSheet),
-    scripts: { "objects/spring": spring },
+    scripts,
     players: 2,
     onError: (message) => errors.push(message),
   });
   for (let i = 0; i < 60; i++) world.step();
-  return { world, errors };
+  const [a, b] = [0, 1].map((n) => world.state.objects.find((o) => o.player === n)!);
+  return { world, errors, a, b };
 }
 
-test("both fighters land on the stage", async () => {
-  const { world, errors } = await setup();
-  const fighters = world.state.objects.filter((o) => o.fighter);
-  assert.deepEqual(fighters.map((o) => [o.ground, o.y + o.h]), [[true, 240], [true, 240]]);
+test("both players land on the stage", async () => {
+  const { a, b, errors } = await setup();
+  assert.deepEqual([a, b].map((o) => [o.ground, o.y + o.h]), [[true, 240], [true, 240]]);
   assert.deepEqual(errors, []);
 });
 
-test("the slime block throws a fighter into the air", async () => {
-  const { world } = await setup();
-  const hero = world.state.objects.find((o) => o.player === 0)!;
+test("the slime block throws a player into the air", async () => {
+  const { world, a } = await setup();
   const spring = world.state.objects.find((o) => o.id === "spring-1")!;
-  Object.assign(hero, { x: spring.x, y: spring.y });
+  Object.assign(a, { x: spring.x, y: spring.y });
   world.step();
   world.step();
-  assert.ok(hero.vy < -300, `vy ${hero.vy}`);
+  assert.ok(a.vy < -300, `vy ${a.vy}`);
 });
 
 test("one player can knock the other out of the arena", async () => {
-  const { world } = await setup();
-  const [a, b] = [0, 1].map((n) => world.state.objects.find((o) => o.player === n)!);
-  // Keep swinging from right behind until a stock is gone.
-  for (let i = 0; i < 3000 && b.fighter!.stocks === 3; i++) {
-    if (b.ground && b.fighter!.stun === 0 && !a.fighter!.move) Object.assign(a, { x: b.x - 14, y: b.y, facing: 1, vx: 0, vy: 0 });
-    world.step({ 0: { attack: i % 4 === 0, right: i % 4 < 2 } });
+  const { world, a, b, errors } = await setup();
+  const lives = () => world.state.hud.player1.text.split("●").length - 1;
+  const buttons = (attack: boolean) => ({ 0: { buttons: { attack, right: attack } } });
+  // Keep swinging from right behind until a life is gone.
+  for (let i = 0; i < 3000 && lives() === 3; i++) {
+    if (b.ground) Object.assign(a, { x: b.x - 14, y: b.y, facing: 1, vx: 0, vy: 0 });
+    world.step(buttons(i % 40 === 0));
   }
-  assert.equal(b.fighter!.stocks, 2);
+  assert.equal(lives(), 2);
+  assert.deepEqual(errors, []);
 });

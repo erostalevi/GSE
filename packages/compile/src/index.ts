@@ -10,15 +10,15 @@ import { stripTypeScriptTypes } from "node:module";
 import ts from "ts-parser";
 
 export const EVENTS = [
-  "onLoad", "onStart", "onTick", "onDestroy", "onTouch", "onLeft", "onUse", "onHit", "onLand", "onBump",
-  "onJump", "onAttack", "onStrike", "onKnockout", "onWin", "onAnimationEnd", "onOutOfBounds",
+  "onLoad", "onStart", "onTick", "onDestroy", "onTouch", "onLeft", "onUse", "onClick", "onOverlap", "onLand", "onBump",
+  "onAnimationEnd", "onOutOfBounds",
 ] as const;
 export const SCOPES = ["Object", "Type", "Group", "Player", "Scene", "Global"] as const;
 export type Scope = (typeof SCOPES)[number];
 
 /** What scripts may use without importing. */
 export const BUILTINS = [
-  "self", "level", "time", "dt", "emit", "random", "destroy", "after", "sound", "effect", "shake", "button", "ref", "signal",
+  "self", "level", "time", "dt", "emit", "random", "destroy", "after", "sound", "effect", "shake", "button", "pressed", "released", "axis", "approach", "pointer", "hud", "freeze", "ref", "signal",
 ] as const;
 
 export interface Problem {
@@ -236,7 +236,7 @@ export function compile(source: string, file: string): Compiled {
           const label = found.args[1] ? literal(found.args[1])?.value : undefined;
           if (typeof value === "string" && typeof label === "string") labels.set(value, label);
           if (typeof value === "string" && value) info.on.push(value);
-          else report(found.at, '@on needs a name, e.g. @on("button:jump")');
+          else report(found.at, '@on needs a name, e.g. @on("button:a")');
         } else if (typeof value === "number" && value > 0) {
           info[found.name as "every" | "cooldown"] = value;
         } else {
@@ -424,7 +424,7 @@ export function compile(source: string, file: string): Compiled {
     }
   }
 
-  const factory = `let self, time = 0, dt = 0; const { level, emit, random, destroy, after, sound, effect, shake, button, ref } = __gse; `;
+  const factory = `let self, time = 0, dt = 0; const { level, emit, random, destroy, after, sound, effect, shake, button, pressed, released, axis, approach, pointer, hud, freeze, ref } = __gse; `;
   const names = meta.functions.map((f) => f.name);
   const states = meta.variables.map((v) => v.name);
   const tunables = meta.tunables.map((t) => t.name);

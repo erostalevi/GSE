@@ -1,0 +1,13 @@
+@tunable("Speed", 40, 300, 110)
+const SPEED = 110;
+
+function onTick() {
+  const x = axis("left", "right");
+  const y = axis("up", "down");
+  if (x) self.facing = x;
+  // The same speed on diagonals.
+  const step = x && y ? SPEED * 0.707 : SPEED;
+  self.vx = x * step;
+  self.vy = y * step;
+  self.clip = x || y ? "run" : "idle";
+}

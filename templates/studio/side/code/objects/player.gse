@@ -1,0 +1,13 @@
+@tunable("Speed", 40, 300, 130)
+const SPEED = 130;
+@tunable("Jump", 100, 600, 330)
+const JUMP = 330;
+
+function onTick() {
+  const direction = axis("left", "right");
+  if (direction) self.facing = direction;
+  self.vx = approach(self.vx, direction * SPEED, 1600 * dt);
+  if (self.ground && pressed("a")) self.vy = -JUMP;
+  self.drop = button("down");
+  self.clip = !self.ground ? (self.vy < 0 ? "jump" : "fall") : Math.abs(self.vx) > 10 ? "run" : "idle";
+}

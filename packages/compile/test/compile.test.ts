@@ -110,7 +110,7 @@ function jump() {}
   assert.deepEqual(meta.listens, [{ name: "onTouch", label: "onTouch", custom: false }, { name: "unlock", label: "Unlock", custom: true }]);
   assert.match(code, /const opened = __gse\.signal\("opened"\)/);
   assert.match(compile("function onTick() { opend.emit(); }", "a.gse").problems[0].message, /no event called "opend"/);
-  assert.match(compile("const onHit = signal();", "a.gse").problems[0].message, /built in event/);
+  assert.match(compile("const onTouch = signal();", "a.gse").problems[0].message, /built in event/);
 });
 
 test("handler parameters come from the function", () => {

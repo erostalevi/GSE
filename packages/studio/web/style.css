@@ -119,3 +119,8 @@ dialog.wide { width: min(760px, 92vw); max-height: 88vh; }
 .tree .match { font: 11px var(--mono); color: var(--dim); padding: 0 10px 4px 34px; white-space: nowrap; overflow: hidden; }
 .pane .conflict[hidden] { display: none; }
 section canvas, .page canvas { max-width: 100%; }
+
+table.keys { border-collapse: collapse; width: max-content; align-self: flex-start; margin: 0; }
+table.keys th, table.keys td { padding: 3px 8px; text-align: left; border-bottom: 1px solid #2c2c3b; }
+table.keys input { width: 22ch; }
+table.keys .row { gap: 4px; flex-wrap: nowrap; }

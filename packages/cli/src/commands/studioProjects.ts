@@ -9,8 +9,8 @@ import { MANIFEST } from "../adapters/project.ts";
 
 export const projectsHome = join(homedir(), "GSE Games");
 export const TEMPLATES = [
-  { id: "starter", label: "Starter", about: "One character on flat ground, ready to build on." },
-  { id: "arena", label: "Arena", about: "Two characters, platforms and a scripted slime block." },
+  { id: "side", label: "Side view", about: "Gravity, ground and a character that walks and jumps." },
+  { id: "top", label: "Top view", about: "No gravity, walls and a character that moves four ways." },
 ];
 
 const recentFile = join(gseHome, "recent.json");
@@ -150,18 +150,26 @@ export async function checkProject(path: string): Promise<string> {
   return folder;
 }
 
-const SKIP = new Set([".gse", "node_modules", "dist", "release", "test", "package-lock.json", "README.md"]);
+// The build setup and artwork are shared with a sample; levels, objects and scripts are the template's own.
+const SHARED = [
+  "assets", "index.html", "manifest.gse.json", "package.json", "vite.config.ts", "tsconfig.json", "src", "shared", "server",
+  "sheets/tiles.sheet.json", "fx/main.fx.json",
+];
 
-/** A new project from the brawler sample: all of it, or one character on flat ground. */
 export async function createProject(name: string, template: string, parent = projectsHome): Promise<string> {
   if (!/^[a-z][a-z0-9-]{0,39}$/.test(name)) throw new Error("use lower case letters, numbers and -, starting with a letter");
   if (!TEMPLATES.some((t) => t.id === template)) throw new Error(`there is no template "${template}"`);
   const target = join(parent, name);
   if (existsSync(target) && (await readdir(target)).length) throw new Error(`${target} already exists`);
   const source = join(root, "samples", "brawler");
-  await mkdir(parent, { recursive: true });
-  await cp(source, target, { recursive: true, filter: (from) => !SKIP.has(basename(from)) });
+  await mkdir(target, { recursive: true });
+  for (const path of SHARED) await cp(join(source, path), join(target, path), { recursive: true });
+  await cp(join(root, "templates", "studio", template), target, { recursive: true });
 
+  const replace = async (file: string, from: string | RegExp, to: string) => {
+    const path = join(target, file);
+    await writeFile(path, (await readFile(path, "utf8")).replace(from, () => to));
+  };
   const rewrite = async (file: string, change: (data: Record<string, unknown>) => void) => {
     const data = JSON.parse(await readFile(join(target, file), "utf8")) as Record<string, unknown>;
     change(data);
@@ -169,17 +177,11 @@ export async function createProject(name: string, template: string, parent = pro
   };
   await rewrite("manifest.gse.json", (m) => Object.assign(m, { name, id: `cl.gse.${name.replaceAll("-", "")}`, title: name, engine: version }));
   await rewrite("package.json", (p) => Object.assign(p, { name, scripts: { serve: "vite", build: "vite build", typecheck: "tsc --noEmit", "serve:master": "gse-master", "serve:server": "node server/main.ts" } }));
-  if (template === "starter") {
-    await rewrite("levels/arena.level.json", (level) => {
-      const width = level.width as number;
-      const layers = level.layers as { name: string; rows: string[] }[];
-      const empty = Array(width).fill(0).join(",");
-      // Keep the ground, drop the platforms and the slime block.
-      layers[1].rows = layers[1].rows.map(() => empty);
-      level.objects = [];
-    });
-    await writeFile(join(target, "src", "main.ts"), (await readFile(join(target, "src", "main.ts"), "utf8")).replace("|| 2,", "|| 1,"));
-  }
+  await replace("index.html", /<title>.*<\/title>/, `<title>${name}</title>`);
+  await replace("shared/files.ts", 'start: "arena"', 'start: "main"');
+  await replace("shared/rules.ts", 'worldRules("brawler"', `worldRules("${name}"`);
+  // As many players as the level places.
+  await replace("src/main.ts", '|| 2,', '|| undefined,');
   await writeFile(join(target, ".gitignore"), "node_modules/\ndist/\nrelease/\n.gse/\n.env\n");
   await trust(target);
   return target;

@@ -1,6 +1,6 @@
 /**
- * The files Studio edits and games load: sheets, levels, object types, fighters and
- * effects. All are JSON with "format": 1. Parsing treats them as untrusted.
+ * The files Studio edits and games load: sheets, levels, object types, input
+ * actions and effects. All are JSON with "format": 1. Parsing treats them as untrusted.
  */
 export type BoxTuple = [number, number, number, number];
 
@@ -11,9 +11,13 @@ export interface SheetFrame {
   y: number;
   w: number;
   h: number;
-  /** Boxes relative to the anchor, facing right. */
-  hurt?: BoxTuple[];
-  hit?: BoxTuple[];
+  /** Named areas, relative to the anchor, facing right. What a name means is up to the game. */
+  boxes?: TaggedBox[];
+}
+
+export interface TaggedBox {
+  tag: string;
+  box: BoxTuple;
 }
 
 export interface SheetClip {
@@ -63,8 +67,10 @@ export interface Level {
   tileset: string;
   layers: Layer[];
   objects: PlacedObject[];
+  /** Where players without a placed object appear. */
   spawns: { x: number; y: number }[];
-  blast?: { x: number; y: number; w: number; h: number };
+  /** Pixels per second squared, pulling dynamic objects down. 0 for none. */
+  gravity: number;
   music?: string;
   code?: string;
 }
@@ -75,56 +81,40 @@ export interface ObjectType {
   clip?: string;
   w: number;
   h: number;
-  /** none: drawn only. sensor: reports touches. dynamic: falls and collides. */
+  /** none: drawn only. sensor: reports touches. dynamic: collides with solid tiles. */
   body: "none" | "sensor" | "dynamic";
   props: Record<string, unknown>;
   groups?: string[];
   code?: string;
   events?: PlacedObject["events"];
-  /** File under fighters/, without extension. A fighter is controlled by a player. */
-  fighter?: string;
+  /** Controlled by a player: one is made for each, and it receives their input. */
+  player?: boolean;
+  /** How much the level's gravity pulls it; 1 when not given. */
+  gravity?: number;
   placeable?: boolean;
 }
 
-export interface Move {
-  clip: string;
-  startup: number;
-  active: number;
-  recovery: number;
-  damage: number;
-  knockback: { base: number; growth: number; angle: number };
-  hitstop: number;
-  /** Used when the current frame has no hit boxes. */
-  box: BoxTuple;
-  /** Speed given to the attacker when the move starts, forward and up. */
-  lunge?: [number, number];
-  sound?: string;
-  effect?: string;
-  /** Shared handlers that run on whatever this action hits. */
-  onHit?: { handler: string; params?: Record<string, unknown> }[];
-}
-
-/** How an action throws a target that ends up at `percent` damage. Angles go up from forward. */
-export function launch(move: Pick<Move, "knockback">, weight: number, percent: number) {
-  const speed = (move.knockback.base + move.knockback.growth * percent) / weight;
-  const angle = (move.knockback.angle * Math.PI) / 180;
-  return { speed, vx: Math.cos(angle) * speed, vy: -Math.sin(angle) * speed, stun: Math.min(90, Math.round(speed / 12)) };
-}
-
-export const MOVES = ["jab", "side", "up", "down", "air"] as const;
-
-export interface Fighter {
+/** The actions a game has and the keys, mouse or gamepad buttons of each player. */
+export interface InputMap {
   format: 1;
-  speed: number;
-  jump: number;
-  gravity: number;
-  fall: number;
-  weight: number;
-  airJumps: number;
-  dash: { speed: number; ticks: number };
-  clips: Record<"idle" | "run" | "jump" | "fall" | "dash" | "hurt", string>;
-  moves: Partial<Record<(typeof MOVES)[number], Move>>;
+  players: Record<string, string[]>[];
 }
+
+export const MAX_ACTIONS = 30;
+
+export const DEFAULT_INPUT: InputMap = {
+  format: 1,
+  players: [
+    {
+      left: ["KeyA", "PadLeft"], right: ["KeyD", "PadRight"], up: ["KeyW", "PadUp"], down: ["KeyS", "PadDown"],
+      a: ["Space", "Pad0"], b: ["KeyF", "Mouse0", "Pad2"], use: ["KeyE", "Pad3"],
+    },
+    { left: ["ArrowLeft"], right: ["ArrowRight"], up: ["ArrowUp"], down: ["ArrowDown"], a: ["Slash"], b: ["Period"], use: ["ShiftRight"] },
+  ],
+};
+
+/** Every action any player has, in a stable order. */
+export const actionsOf = (input: InputMap): string[] => [...new Set(input.players.flatMap((p) => Object.keys(p)))];
 
 export interface Effects {
   format: 1;
@@ -186,8 +176,12 @@ export function parseSheet(v: unknown, where = "sheet"): Sheet {
       x: int(frame.x, `${at}.x`), y: int(frame.y, `${at}.y`),
       w: int(frame.w, `${at}.w`, 1, 4096), h: int(frame.h, `${at}.h`, 1, 4096),
     };
-    if (frame.hurt) out.hurt = list(frame.hurt, at, 16).map((b) => rect(b, at));
-    if (frame.hit) out.hit = list(frame.hit, at, 16).map((b) => rect(b, at));
+    if (frame.boxes) {
+      out.boxes = list(frame.boxes, at, 16).map((b) => {
+        const item = object(b, at);
+        return { tag: key(text(item.tag, at, 40), at), box: rect(item.box, at) };
+      });
+    }
     return out;
   });
   const clips: Record<string, SheetClip> = {};
@@ -271,12 +265,9 @@ export function parseLevel(v: unknown, where = "level"): Level {
     }),
     tileset: safePath(d.tileset, `${where}.tileset`),
     layers, objects,
+    gravity: num(d.gravity ?? 900, `${where}.gravity`, -10_000, 10_000),
     spawns: list(d.spawns ?? [], where, 64).map((s) => ({ x: num(object(s, where).x, where), y: num(object(s, where).y, where) })),
   };
-  if (d.blast) {
-    const b = object(d.blast, `${where}.blast`);
-    level.blast = { x: num(b.x, where), y: num(b.y, where), w: num(b.w, where, 1), h: num(b.h, where, 1) };
-  }
   if (d.music) level.music = safePath(d.music, `${where}.music`);
   if (d.code) level.code = safePath(d.code, `${where}.code`);
   return level;
@@ -297,49 +288,22 @@ export function parseObjectType(v: unknown, where = "object"): ObjectType {
   if (d.groups) type.groups = list(d.groups, where, 20).map((g) => key(text(g, where), where));
   if (d.code) type.code = safePath(d.code, where);
   if (d.events) type.events = events(d.events, `${where}.events`);
-  if (d.fighter) type.fighter = safePath(d.fighter, where);
+  if (d.player) type.player = true;
+  if (d.gravity !== undefined) type.gravity = num(d.gravity, `${where}.gravity`, -10, 10);
   if (d.placeable) type.placeable = true;
   return type;
 }
 
-export function parseFighter(v: unknown, where = "fighter"): Fighter {
+export function parseInput(v: unknown, where = "input"): InputMap {
   const d = header(v, where);
-  const dash = object(d.dash, `${where}.dash`);
-  const clips = object(d.clips, `${where}.clips`);
-  const moves: Fighter["moves"] = {};
-  for (const [name, value] of entries(d.moves, `${where}.moves`)) {
-    const at = `${where}.moves.${name}`;
-    if (!(MOVES as readonly string[]).includes(name)) fail(at, `moves are ${MOVES.join(", ")}`);
-    const m = object(value, at);
-    const k = object(m.knockback, at);
-    moves[name as (typeof MOVES)[number]] = {
-      clip: key(text(m.clip, at), at),
-      startup: int(m.startup, `${at}.startup`, 0, 600),
-      active: int(m.active, `${at}.active`, 1, 600),
-      recovery: int(m.recovery, `${at}.recovery`, 0, 600),
-      damage: num(m.damage, `${at}.damage`, 0, 999),
-      knockback: { base: num(k.base, at, 0, 5000), growth: num(k.growth, at, 0, 100), angle: num(k.angle, at, -360, 360) },
-      hitstop: int(m.hitstop ?? 4, `${at}.hitstop`, 0, 60),
-      box: rect(m.box, `${at}.box`),
-      ...(m.lunge !== undefined && { lunge: pair(m.lunge, at) }),
-      ...(m.sound !== undefined && { sound: text(m.sound, at) }),
-      ...(m.effect !== undefined && { effect: text(m.effect, at) }),
-      ...(m.onHit !== undefined && { onHit: events({ onHit: m.onHit }, `${at}.onHit`)!.onHit }),
-    };
-  }
-  const clip = (name: string) => key(text(clips[name], `${where}.clips.${name}`), where);
-  return {
-    format: 1,
-    speed: num(d.speed, `${where}.speed`, 0, 2000),
-    jump: num(d.jump, `${where}.jump`, 0, 3000),
-    gravity: num(d.gravity, `${where}.gravity`, 0, 10_000),
-    fall: num(d.fall, `${where}.fall`, 1, 3000),
-    weight: num(d.weight, `${where}.weight`, 0.1, 100),
-    airJumps: int(d.airJumps, `${where}.airJumps`, 0, 10),
-    dash: { speed: num(dash.speed, where, 0, 3000), ticks: int(dash.ticks, where, 0, 120) },
-    clips: { idle: clip("idle"), run: clip("run"), jump: clip("jump"), fall: clip("fall"), dash: clip("dash"), hurt: clip("hurt") },
-    moves,
-  };
+  const players = list(d.players, `${where}.players`, 8).map((p, n) => {
+    const at = `${where}.players[${n}]`;
+    return Object.fromEntries(entries(p, at).map(([action, codes]) => [action, list(codes, at, 8).map((c) => text(c, at, 40))]));
+  });
+  const input: InputMap = { format: 1, players };
+  if (players.length === 0) fail(where, "needs at least one player");
+  if (actionsOf(input).length > MAX_ACTIONS) fail(where, `at most ${MAX_ACTIONS} actions`);
+  return input;
 }
 
 export function parseEffects(v: unknown, where = "effects"): Effects {
@@ -429,4 +393,11 @@ export function stringify(value: unknown, indent = ""): string {
     : Object.entries(value).filter(([, v]) => v !== undefined).map(([k, v]) => `${next}${JSON.stringify(k)}: ${stringify(v, next)}`);
   const [open, close] = Array.isArray(value) ? ["[", "]"] : ["{", "}"];
   return `${open}\n${items.join(",\n")}\n${indent}${close}`;
+}
+
+/** A steady color for a box name, the same in the game and in Studio. */
+export function tagColor(tag: string): string {
+  let hash = 0;
+  for (const char of tag) hash = (hash * 31 + char.charCodeAt(0)) % 360;
+  return `hsl(${(hash * 47) % 360} 80% 62%)`;
 }

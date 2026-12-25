@@ -12,8 +12,8 @@ import type { App, View } from "./app.ts";
 import { api, ask, h, menu, section, toast } from "./core.ts";
 import { renameScript } from "./model.ts";
 
-const EVENTS = ["onLoad", "onStart", "onTick", "onDestroy", "onTouch", "onLeft", "onUse", "onHit", "onLand", "onBump",
-  "onJump", "onAttack", "onStrike", "onKnockout", "onWin", "onAnimationEnd", "onOutOfBounds"];
+const EVENTS = ["onLoad", "onStart", "onTick", "onDestroy", "onTouch", "onLeft", "onUse", "onClick", "onOverlap", "onLand", "onBump",
+  "onAnimationEnd", "onOutOfBounds"];
 
 const theme = [
   EditorView.theme({
@@ -227,7 +227,7 @@ async function create(folder: string) {
   pick(path);
 }
 
-const referenceFiles = () => app.project.overview.files.filter((f) => /^(levels|objects|fighters)\/.*\.json$/.test(f));
+const referenceFiles = () => app.project.overview.files.filter((f) => /^(levels|objects)\/.*\.json$/.test(f));
 
 async function rename(path: string) {
   const to = await askPath("Move or rename to", path.slice("code/".length, -4));

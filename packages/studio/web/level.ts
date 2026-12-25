@@ -176,10 +176,6 @@ function draw() {
   context.setLineDash([6 / zoom, 4 / zoom]);
   context.strokeStyle = "#6f8cff";
   context.strokeRect(0, 0, width, height);
-  if (level.blast) {
-    context.strokeStyle = "#ff7a70";
-    context.strokeRect(level.blast.x, level.blast.y, level.blast.w, level.blast.h);
-  }
   context.setLineDash([]);
   context.font = `bold ${11 / zoom}px Inter, sans-serif`;
   context.textAlign = "center";
@@ -439,9 +435,15 @@ function inspector(object: PlacedObject): Node[] {
     section("Events", null,
       events?.listens.filter((e) => e.handled).map((e) => h("div", { class: "mono" }, h("span", { class: "dot on" }), e.label)),
       h("button", { class: "outline", onClick: () => ((app.panel = "events"), app.render()) }, "Open events")),
-    section("Players", null, h("label", { class: "field" }, h("span", {}, "may place it"), h("input", {
-      type: "checkbox", checked: !!type?.placeable, onChange: () => void app.project.edit<ObjectType>(typePath(object.type), (t) => (t.placeable ? delete t.placeable : (t.placeable = true))),
-    }))),
+    section(`Type: ${object.type}`, null,
+      h("label", { class: "field" }, h("span", {}, "player controls it"), h("input", {
+        type: "checkbox", checked: !!type?.player, onChange: () => void app.project.edit<ObjectType>(typePath(object.type), (t) => (t.player ? delete t.player : (t.player = true))),
+      })),
+      h("label", { class: "field" }, h("span", {}, "placeable in game"), h("input", {
+        type: "checkbox", checked: !!type?.placeable, onChange: () => void app.project.edit<ObjectType>(typePath(object.type), (t) => (t.placeable ? delete t.placeable : (t.placeable = true))),
+      })),
+      choose("body", type?.body ?? "sensor", ["none", "sensor", "dynamic"], (v) => void app.project.edit<ObjectType>(typePath(object.type), (t) => (t.body = v as ObjectType["body"]))),
+      field("gravity scale", type?.gravity ?? 1, (v) => void app.project.edit<ObjectType>(typePath(object.type), (t) => (t.gravity = v)), { min: -10, max: 10 })),
     section("Script", null,
       object.code ? h("div", { class: "mono" }, `code/${object.code}.gse`) : h("div", { class: "dim" }, type?.code ? `type: code/${type.code}.gse` : "none"),
       h("button", { class: "outline", onClick: () => void addScript({ level: app.level, id: object.id }) }, object.code ? "Open script" : "Add script for this object"),
@@ -485,8 +487,7 @@ export function levelView(target: App): View {
         field("height", level.height, (v) => resize(level.width, v), { min: 1, max: 2000 }),
         field("color", level.color, (v) => void editLevel(app, (l) => (l.color = v))),
         choose("music", level.music ?? "", ["", ...app.project.overview.files.filter((f) => /\.(ogg|mp3|wav)$/.test(f))], (v) => void editLevel(app, (l) => (v ? (l.music = v) : delete l.music))),
-        h("label", { class: "field" }, h("span", {}, "blast bounds"), h("input", { type: "checkbox", checked: !!level.blast, onChange: () =>
-          void editLevel(app, (l) => (l.blast ? delete l.blast : (l.blast = { x: -64, y: -128, w: l.width * l.tileSize + 128, h: l.height * l.tileSize + 192 }))) })),
+        field("gravity", level.gravity ?? 900, (v) => void editLevel(app, (l) => (l.gravity = v)), { min: -10000, max: 10000 }),
         h("button", { class: "outline", onClick: () => void addLevelScript() }, level.code ? "Open level script" : "Add level script")),
     ],
     status: ["drag empty space to pan · right click: play from here", h("span", { id: "cursor" }), `grid ${level.tileSize}px`],

@@ -48,7 +48,7 @@ The app lands in `release/`. Each system's app is best built on that system.
 
 ## GSE Studio
 
-A visual editor for levels, sprites, characters, sounds and code.
+A visual editor for levels, sprites, input, sounds and code, for any kind of 2D game.
 
 ```sh
 gse studio            # start window: open or create a project

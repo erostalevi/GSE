@@ -10,7 +10,7 @@ test("Studio templates make projects without problems", async () => {
   process.env.GSE_HOME = join(home, "gse-home");
   const { createProject, checkProject, isTrusted } = await import("../src/commands/studioProjects.ts");
   const { openProject } = await import("../../studio/src/project.ts");
-  for (const template of ["starter", "arena"]) {
+  for (const template of ["side", "top"]) {
     const folder = await createProject(`my-${template}`, template, home);
     assert.deepEqual((await (await openProject(folder)).overview()).problems, []);
     assert.equal(await checkProject(folder), folder);
@@ -18,8 +18,8 @@ test("Studio templates make projects without problems", async () => {
     assert.ok(!existsSync(join(folder, ".gse")));
     assert.equal(JSON.parse(await readFile(join(folder, "manifest.gse.json"), "utf8")).name, `my-${template}`);
   }
-  await assert.rejects(createProject("../x", "arena", home), /lower case/);
-  await assert.rejects(createProject("my-arena", "arena", home), /already exists/);
+  await assert.rejects(createProject("../x", "side", home), /lower case/);
+  await assert.rejects(createProject("my-side", "side", home), /already exists/);
   await assert.rejects(checkProject(home), /no GSE project/);
   await rm(home, { recursive: true, force: true });
 });

@@ -2,7 +2,7 @@
 import type { Level, ObjectType, PlacedObject, Sheet } from "@gse/runtime/formats";
 import type { Project } from "./core.ts";
 
-export const TABS = ["Level", "Sprites", "Characters", "Sounds", "Code"] as const;
+export const TABS = ["Level", "Sprites", "Input", "Sounds", "Code"] as const;
 export type Tab = (typeof TABS)[number] | "Play";
 
 export interface View {

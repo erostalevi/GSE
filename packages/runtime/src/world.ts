@@ -1,23 +1,37 @@
 /**
- * The simulation of a level: objects, their scripts, physics and fighting. It runs in
+ * The simulation of a level: objects, their scripts, physics and overlaps. What the
+ * game is about (moving, scoring, winning) is written in its scripts. It runs in
  * fixed steps, keeps everything in one plain `state`, and never touches the DOM, so it can
  * be paused, rewound, replayed and tested.
  */
-import {
-  MOVES, parseRows, type Fighter, type Level, type Move, type ObjectType, type PlacedObject, type BoxTuple, type Sheet, launch } from "./formats.ts";
+import { parseRows, type BoxTuple, type Level, type ObjectType, type PlacedObject, type Sheet } from "./formats.ts";
 import { createTilemap, moveAndCollide, type TileKind } from "./tilemap.ts";
 
 export const TICKS = 60;
 const DT = 1 / TICKS;
-const GRAVITY = 900;
+const MAX_FALL = 600;
 
 /** Every event the engine sends by itself. */
 export const BUILT_IN = [
-  "onLoad", "onStart", "onTick", "onDestroy", "onTouch", "onLeft", "onUse", "onHit", "onLand", "onBump",
-  "onJump", "onAttack", "onStrike", "onKnockout", "onWin", "onAnimationEnd", "onOutOfBounds",
+  "onLoad", "onStart", "onTick", "onDestroy", "onTouch", "onLeft", "onUse", "onClick", "onOverlap", "onLand", "onBump",
+  "onAnimationEnd", "onOutOfBounds",
 ];
-export const BUTTONS = ["left", "right", "up", "down", "jump", "attack", "dash", "use"] as const;
-export type Buttons = Partial<Record<(typeof BUTTONS)[number], boolean>>;
+/** What one player is doing: action names that are held, and where they point. */
+export type Buttons = Record<string, boolean | undefined>;
+export interface PlayerInput {
+  buttons: Buttons;
+  pointer?: { x: number; y: number; down: boolean };
+}
+
+/** A line of text on screen, set by a script. */
+export interface HudText {
+  text: string;
+  x?: number;
+  y?: number;
+  size?: number;
+  color?: string;
+  align?: "left" | "center" | "right";
+}
 
 /** What `packages/compile` produces for a `.gse` file. */
 export interface ScriptModule {
@@ -42,20 +56,6 @@ interface ScriptInstance {
   tune(name: string, value: unknown): void;
 }
 
-export interface FighterState {
-  percent: number;
-  stocks: number;
-  airJumps: number;
-  airDash: boolean;
-  move: string | null;
-  moveTicks: number;
-  dashTicks: number;
-  stun: number;
-  safe: number;
-  hitList: string[];
-  out: boolean;
-}
-
 export interface WorldObject {
   id: string;
   type: string;
@@ -72,6 +72,10 @@ export interface WorldObject {
   visible: boolean;
   clip: string;
   clipSince: number;
+  gravity: number;
+  /** Falls through one way tiles while true. */
+  drop: boolean;
+  tint: string;
   props: Record<string, unknown>;
   groups: string[];
   scripts: string[];
@@ -79,13 +83,13 @@ export interface WorldObject {
   data: Record<string, Record<string, unknown>>;
   cooldowns: Record<string, number>;
   touching: string[];
+  overlapping: string[];
   spawned: boolean;
   /** So each of these is sent once, when it starts. */
   bumping: boolean;
   outside: boolean;
   animationEnded: number;
   frameEvent?: { since: number; clip: string; step: number };
-  fighter: FighterState | null;
 }
 
 export interface WorldState {
@@ -93,12 +97,14 @@ export interface WorldState {
   seed: number;
   nextId: number;
   freeze: number;
-  winner: number | null;
+  /** Set by `level.end()`: the players may start again. */
+  ended: boolean;
+  hud: Record<string, HudText>;
   started: boolean;
   objects: WorldObject[];
   shared: Record<string, unknown>;
   timers: { at: number; object: string; script: string; fn: string }[];
-  previous: Record<string, Buttons>;
+  previous: Record<string, PlayerInput>;
 }
 
 /** Something to hear or see; rules never depend on these. */
@@ -113,15 +119,13 @@ export interface Output {
 export interface WorldOptions {
   level: Level;
   types: Record<string, ObjectType>;
-  fighters?: Record<string, Fighter>;
   sheets?: Record<string, Sheet>;
   /** By file path without extension, e.g. "objects/crate" or "shared/doors". */
   scripts?: Record<string, ScriptModule>;
-  /** How many fighters take part. */
+  /** How many players take part. */
   players?: number;
   seed?: number;
   saved?: Record<string, unknown>;
-  stocks?: number;
   onError?: (message: string) => void;
 }
 
@@ -165,7 +169,7 @@ export function clipFrame(sheet: Sheet, name: string, ticks: number): number {
 }
 
 export function createWorld(options: WorldOptions) {
-  const { level, fighters = {}, sheets = {}, scripts = {} } = options;
+  const { level, sheets = {}, scripts = {} } = options;
   // The level's own script runs on a hidden object.
   const types: Record<string, ObjectType> = { ...options.types, [LEVEL]: { format: 1, w: 1, h: 1, body: "none", props: {} } };
   const report = options.onError ?? ((message: string) => console.error(message));
@@ -187,11 +191,11 @@ export function createWorld(options: WorldOptions) {
   const kind = (tile: number): TileKind => (tile === 1 ? "solid" : tile === 2 ? "oneway" : "empty");
 
   let state: WorldState = {
-    tick: 0, seed: (options.seed ?? 1) % 2147483647 || 1, nextId: 1, freeze: 0, winner: null, started: false,
+    tick: 0, seed: (options.seed ?? 1) % 2147483647 || 1, nextId: 1, freeze: 0, ended: false, hud: {}, started: false,
     objects: [], shared: structuredClone(options.saved ?? {}), timers: [], previous: {},
   };
   let output: Output[] = [];
-  let inputs: Record<number, Buttons> = {};
+  let inputs: Record<number, PlayerInput> = {};
   let queue: (() => void)[] = [];
   const instances = new Map<string, ScriptInstance | null>();
   let locals = new Map<string, unknown>();
@@ -220,18 +224,15 @@ export function createWorld(options: WorldOptions) {
       get visible() { return object.visible; }, set visible(v: boolean) { object.visible = v; },
       get player() { return object.player; },
       get props() { return object.props; },
-      get percent() { return object.fighter?.percent ?? 0; },
-      set percent(v: number) { if (object.fighter) object.fighter.percent = Math.max(0, v); },
-      get stocks() { return object.fighter?.stocks ?? 0; },
-      set stocks(v: number) { if (object.fighter) object.fighter.stocks = Math.max(0, Math.floor(v)); },
+      get gravity() { return object.gravity; }, set gravity(v: number) { object.gravity = v; },
+      get drop() { return object.drop; }, set drop(v: boolean) { object.drop = !!v; },
+      get tint() { return object.tint; }, set tint(v: string) { object.tint = String(v).slice(0, 30); },
+      /** Setting it starts that animation, unless it is already playing. */
+      get clip() { return object.clip; }, set clip(v: string) { setClip(object, String(v)); },
       play(clip: string) { setClip(object, clip, true); },
       destroy() { queue.push(() => remove(object)); },
       /** Calls a function of another object's scripts, at the end of this step. */
       send(name: string, ...args: unknown[]) { queue.push(() => dispatch(object, name, args)); },
-      /** Hurts and pushes a fighter; other objects get the "hit" event. */
-      damage(amount: number, pushX = 0, pushY = 0) {
-        queue.push(() => hurt(object, amount, pushX, pushY, Math.min(40, Math.round(Math.hypot(pushX, pushY) / 15)), null));
-      },
     };
   }
   const handle = (object: WorldObject) => {
@@ -291,13 +292,15 @@ export function createWorld(options: WorldOptions) {
     level: {
       width: level.width * level.tileSize,
       height: level.height * level.tileSize,
+      /** The points where players appear. */
+      spawns: structuredClone(level.spawns),
       get: (id: string) => {
         const found = find(id);
         return found ? handle(found) : null;
       },
       all: (type?: string) => state.objects.filter((o) => o.type !== LEVEL && (!type || o.type === type)).map(handle),
-      /** Ends the game with this player as the winner. */
-      win: (player: number) => win(player),
+      /** Marks the game as over, so players may start again. */
+      end: () => void (state.ended = true),
       spawn: (type: string, x: number, y: number) => {
         if (!types[type]) return void complain(`${script}: there is no object type called "${type}"`);
         if (state.objects.length >= 1000) return void complain(`${script}: too many objects`);
@@ -330,11 +333,35 @@ export function createWorld(options: WorldOptions) {
     sound: show("sound"),
     effect: show("effect"),
     shake: (amount = 0.4) => void output.push({ kind: "shake", name: "", x: 0, y: 0, data: amount }),
-    button: (name: string) => {
-      const player = running?.object.player;
-      return player !== null && player !== undefined && !!inputs[player]?.[name as "jump"];
+    button: (name: string) => !!own()?.buttons[name],
+    pressed: (name: string) => !!own()?.buttons[name] && !before()?.buttons[name],
+    released: (name: string) => !own()?.buttons[name] && !!before()?.buttons[name],
+    /** -1, 0 or 1 from two actions, e.g. axis("left", "right"). */
+    axis: (negative: string, positive: string) => Number(!!own()?.buttons[positive]) - Number(!!own()?.buttons[negative]),
+    /** `value` moved towards `target` by at most `step`. */
+    approach: (value: number, target: number, step: number) => (value < target ? Math.min(value + step, target) : Math.max(value - step, target)),
+    /** Where this object's player points (the first player's, for other objects). */
+    pointer: {
+      get x() { return (own() ?? inputs[0])?.pointer?.x ?? 0; },
+      get y() { return (own() ?? inputs[0])?.pointer?.y ?? 0; },
+      get down() { return !!(own() ?? inputs[0])?.pointer?.down; },
     },
+    /** Shows text on screen under a key; an empty value removes it. */
+    hud: (key: string, value?: unknown, options: Omit<HudText, "text"> = {}) => {
+      const name = String(key).slice(0, 60);
+      if (name === "__proto__") return;
+      if (value === undefined || value === null || value === "") return void delete state.hud[name];
+      if (!Object.hasOwn(state.hud, name) && Object.keys(state.hud).length >= 100) return complain(`${script}: too much text on screen`);
+      const { x, y, size, color, align } = options;
+      state.hud[name] = { text: String(value).slice(0, 200), x, y, size, color, align };
+    },
+    /** Holds the whole game still for a moment. */
+    freeze: (seconds: number) => void (state.freeze = Math.max(state.freeze, Math.min(TICKS * 5, Math.round(seconds * TICKS)))),
   });
+
+  /** The input of the player who controls the object whose script is running. */
+  const own = () => (running?.object.player == null ? undefined : inputs[running.object.player]);
+  const before = () => (running?.object.player == null ? undefined : state.previous[running.object.player]);
 
   function instanceOf(script: string): ScriptInstance | null {
     let found = instances.get(script);
@@ -434,21 +461,16 @@ export function createWorld(options: WorldOptions) {
 
   function create(placed: PlacedObject, player: number | null): WorldObject {
     const type = types[placed.type];
-    const fighter = type.fighter && player !== null ? fighters[type.fighter] : undefined;
     const scriptList = [type.code, placed.code].filter((s): s is string => !!s);
     const object: WorldObject = {
       id: placed.id, type: placed.type, x: placed.x, y: placed.y, w: type.w, h: type.h, vx: 0, vy: 0, facing: 1,
-      body: fighter ? "dynamic" : type.body, player, ground: false, visible: true,
-      clip: type.clip ?? fighter?.clips.idle ?? "", clipSince: state.tick,
+      body: type.body, player, ground: false, visible: true,
+      clip: type.clip ?? "idle", clipSince: state.tick, gravity: type.gravity ?? 1, drop: false, tint: "",
       props: structuredClone({ ...type.props, ...placed.props }),
       groups: [...(type.groups ?? []), ...(placed.groups ?? [])],
       scripts: [...new Set(scriptList)],
       events: structuredClone({ ...type.events, ...placed.events }),
-      data: {}, cooldowns: {}, touching: [], spawned: false, bumping: false, outside: false, animationEnded: -1,
-      fighter: fighter ? {
-        percent: 0, stocks: options.stocks ?? 3, airJumps: fighter.airJumps, airDash: true, move: null,
-        moveTicks: 0, dashTicks: 0, stun: 0, safe: 0, hitList: [], out: false,
-      } : null,
+      data: {}, cooldowns: {}, touching: [], overlapping: [], spawned: false, bumping: false, outside: false, animationEnded: -1,
     };
     state.objects.push(object);
     return object;
@@ -471,12 +493,6 @@ export function createWorld(options: WorldOptions) {
   /** Sends an event once the current step's movement is done. */
   const later = (object: WorldObject, name: string, ...args: unknown[]) => void queue.push(() => dispatch(object, name, args));
 
-  function win(player: number) {
-    if (state.winner !== null) return;
-    state.winner = player;
-    for (const object of state.objects) later(object, "onWin", player);
-  }
-
   function setClip(object: WorldObject, clip: string, restart = false) {
     if (object.clip === clip && !restart) return;
     object.clip = clip;
@@ -489,185 +505,30 @@ export function createWorld(options: WorldOptions) {
 
   for (const placed of level.objects) {
     if (!types[placed.type]) complain(`${placed.id}: there is no object type called "${placed.type}"`);
-    else if (!types[placed.type].fighter) create(placed, null);
+    else if (!types[placed.type].player) create(placed, null);
   }
-  // Fighters placed in the level are the players, in order; extra ones use spawn points.
-  const placedFighters = level.objects.filter((o) => types[o.type]?.fighter);
-  const fighterType = placedFighters[0]?.type ?? Object.keys(types).find((name) => types[name].fighter);
-  for (let player = 0; player < (options.players ?? Math.max(placedFighters.length, 1)) && fighterType; player++) {
-    const placed = placedFighters[player] ?? { id: `player-${player + 1}`, type: fighterType, ...spawnPoint(player) };
-    const object = create(placed, player);
-    object.facing = object.x > (level.width * level.tileSize) / 2 ? -1 : 1;
+  // Player objects placed in the level are the players, in order; extra ones use spawn points.
+  const placedPlayers = level.objects.filter((o) => types[o.type]?.player);
+  const playerType = placedPlayers[0]?.type ?? Object.keys(types).find((name) => types[name].player);
+  for (let player = 0; player < (options.players ?? Math.max(placedPlayers.length, 1)) && playerType; player++) {
+    create(placedPlayers[player] ?? { id: `player-${player + 1}`, type: playerType, ...spawnPoint(player) }, player);
   }
 
-  // ---- fighting ----
-
-  function frameBoxes(object: WorldObject, which: "hurt" | "hit"): Box[] | null {
-    const sheet = sheets[types[object.type].sheet ?? ""];
-    if (!sheet) return null;
-    const frame = sheet.frames[clipFrame(sheet, object.clip, state.tick - object.clipSince)];
-    return frame?.[which]?.map((box) => placeBox(object, box)) ?? null;
-  }
-
-  const moveOf = (object: WorldObject): Move | undefined => {
-    const fighter = fighters[types[object.type].fighter ?? ""];
-    return object.fighter?.move ? fighter?.moves[object.fighter.move as "jab"] : undefined;
-  };
-
-  /** Boxes that hurt and can be hurt right now; also used by the debug view. */
+  /** The body of an object, and the named boxes of the frame it shows. */
   function boxesOf(object: WorldObject) {
-    const hurtable = frameBoxes(object, "hurt") ?? [{ x: object.x, y: object.y, w: object.w, h: object.h }];
-    const move = moveOf(object);
-    const t = object.fighter?.moveTicks ?? 0;
-    const live = move && t >= move.startup && t < move.startup + move.active;
-    return { hurt: hurtable, hit: live ? (frameBoxes(object, "hit") ?? [placeBox(object, move.box)]) : [] };
-  }
-
-  function hurt(target: WorldObject, damage: number, vx: number, vy: number, stun: number, from: WorldObject | null) {
-    const f = target.fighter;
-    if (f) {
-      if (f.out || f.safe > 0) return;
-      f.percent += damage;
-      f.stun = stun;
-      f.move = null;
-      f.dashTicks = 0;
-      target.vx = vx;
-      target.vy = vy;
-      target.ground = false;
-    }
-    dispatch(target, "onHit", [{ damage, from: from && handle(from) }]);
-  }
-
-  function strike(attacker: WorldObject) {
-    const move = moveOf(attacker);
-    const hits = boxesOf(attacker).hit;
-    if (!move || hits.length === 0) return;
-    for (const target of state.objects) {
-      if (target === attacker || attacker.fighter!.hitList.includes(target.id)) continue;
-      if (target.fighter ? target.fighter.out || target.fighter.safe > 0 : target.body === "none") continue;
-      const area = boxesOf(target).hurt;
-      const at = hits.find((h) => area.some((b) => overlaps(h, b)));
-      if (!at) continue;
-      attacker.fighter!.hitList.push(target.id);
-      later(attacker, "onStrike", handle(target));
-      const fighter = fighters[types[target.type].fighter ?? ""];
-      const percent = (target.fighter?.percent ?? 0) + move.damage;
-      const { speed, vx, vy, stun } = launch(move, fighter?.weight ?? 1, percent);
-      hurt(target, move.damage, vx * attacker.facing, vy, stun, attacker);
-      if (move.onHit) queue.push(() => runList(target, move.onHit!));
-      state.freeze = Math.max(state.freeze, move.hitstop);
-      const where = { x: at.x + at.w / 2, y: at.y + at.h / 2 };
-      if (move.sound) output.push({ kind: "sound", name: move.sound, ...where });
-      if (move.effect) output.push({ kind: "effect", name: move.effect, ...where });
-      output.push({ kind: "shake", name: "", ...where, data: Math.min(0.7, speed / 700) });
-    }
-  }
-
-  function approach(value: number, target: number, step: number) {
-    return value < target ? Math.min(value + step, target) : Math.max(value - step, target);
-  }
-
-  function control(object: WorldObject, fighter: Fighter) {
-    const f = object.fighter!;
-    const player = object.player!;
-    const now = inputs[player] ?? {};
-    const was = state.previous[player] ?? {};
-    const pressed = (b: (typeof BUTTONS)[number]) => !!now[b] && !was[b];
-    const direction = (now.right ? 1 : 0) - (now.left ? 1 : 0);
-    if (f.safe > 0) f.safe--;
-    if (object.ground) {
-      f.airJumps = fighter.airJumps;
-      f.airDash = true;
-    }
-
-    if (f.stun > 0) {
-      f.stun--;
-      object.vx = approach(object.vx, 0, 200 * DT);
-    } else if (f.move) {
-      f.moveTicks++;
-      const move = moveOf(object)!;
-      if (object.ground) object.vx = approach(object.vx, 0, 900 * DT);
-      if (f.moveTicks >= move.startup + move.active + move.recovery) f.move = null;
-    } else if (f.dashTicks > 0) {
-      f.dashTicks--;
-      if (f.dashTicks === 0) object.vx *= 0.4;
-    } else {
-      if (direction) object.facing = direction > 0 ? 1 : -1;
-      object.vx = approach(object.vx, direction * fighter.speed, (object.ground ? 1600 : 900) * DT);
-      if (pressed("jump")) {
-        if (object.ground) object.vy = -fighter.jump;
-        else if (f.airJumps > 0) (f.airJumps--, (object.vy = -fighter.jump * 0.9));
-        if (object.vy < 0) {
-          output.push({ kind: "sound", name: "jump", x: object.x, y: object.y });
-          later(object, "onJump");
-        }
-      }
-      // A short press gives a short hop.
-      if (!now.jump && was.jump && object.vy < 0) object.vy *= 0.5;
-      if (pressed("dash") && (object.ground || f.airDash)) {
-        f.dashTicks = fighter.dash.ticks;
-        object.vx = object.facing * fighter.dash.speed;
-        object.vy = 0;
-        if (!object.ground) f.airDash = false;
-        output.push({ kind: "effect", name: "dust", x: object.x + object.w / 2, y: object.y + object.h });
-      }
-      if (pressed("attack")) {
-        const wanted = !object.ground && !now.up ? "air" : now.up ? "up" : now.down ? "down" : direction ? "side" : "jab";
-        const name = [wanted as (typeof MOVES)[number], ...MOVES].find((m) => fighter.moves[m]);
-        const move = name && fighter.moves[name];
-        if (move) {
-          f.move = name;
-          f.moveTicks = 0;
-          f.hitList = [];
-          if (move.lunge) {
-            if (move.lunge[0]) object.vx = object.facing * move.lunge[0];
-            if (move.lunge[1]) object.vy = -move.lunge[1];
-          }
-          setClip(object, move.clip, true);
-          later(object, "onAttack", name);
-        }
-      }
-    }
-    if (f.dashTicks === 0) object.vy = Math.min(fighter.fall, object.vy + fighter.gravity * DT);
-  }
-
-  function animate(object: WorldObject, fighter: Fighter) {
-    const f = object.fighter!;
-    if (f.stun > 0) setClip(object, fighter.clips.hurt);
-    else if (!f.move) {
-      setClip(object, f.dashTicks > 0 ? fighter.clips.dash
-        : !object.ground ? (object.vy < 0 ? fighter.clips.jump : fighter.clips.fall)
-        : Math.abs(object.vx) > 10 ? fighter.clips.run : fighter.clips.idle);
-    }
-  }
-
-  function knockedOut(object: WorldObject) {
-    const f = object.fighter!;
-    output.push({ kind: "effect", name: "out", x: object.x, y: object.y });
-    output.push({ kind: "sound", name: "out", x: object.x, y: object.y });
-    output.push({ kind: "shake", name: "", x: 0, y: 0, data: 0.8 });
-    f.stocks--;
-    later(object, "onKnockout", f.stocks);
-    const fighting = state.objects.filter((o) => o.fighter);
-    if (f.stocks <= 0) {
-      f.out = true;
-      object.visible = false;
-    } else {
-      Object.assign(object, spawnPoint(object.player!), { vx: 0, vy: 0 });
-      Object.assign(f, { percent: 0, stun: 0, move: null, dashTicks: 0, safe: 90 });
-    }
-    const left = fighting.filter((o) => !o.fighter!.out);
-    if (fighting.length > 1 && left.length === 1) win(left[0].player!);
+    const sheet = sheets[types[object.type].sheet ?? ""];
+    const frame = sheet?.frames[clipFrame(sheet, object.clip, state.tick - object.clipSince)];
+    return {
+      body: { x: object.x, y: object.y, w: object.w, h: object.h } as Box,
+      tagged: (frame?.boxes ?? []).map(({ tag, box }) => ({ tag, ...placeBox(object, box) })),
+    };
   }
 
   function physics(object: WorldObject) {
-    const fighter = object.fighter ? fighters[types[object.type].fighter!] : undefined;
-    if (object.fighter?.out) return;
-    if (object.fighter && fighter) control(object, fighter);
-    else if (object.body === "dynamic") object.vy = Math.min(600, object.vy + GRAVITY * DT);
-    const drop = object.player !== null && !!inputs[object.player]?.down;
     if (object.body === "dynamic") {
-      const hit = moveAndCollide(map, object, object.vx * DT, object.vy * DT, kind, drop);
+      const pull = level.gravity * object.gravity;
+      if (pull) object.vy = Math.min(MAX_FALL, object.vy + pull * DT);
+      const hit = moveAndCollide(map, object, object.vx * DT, object.vy * DT, kind, object.drop);
       const wall = hit.left || hit.right;
       if (wall && !object.bumping) later(object, "onBump", hit.left ? "left" : "right");
       object.bumping = wall;
@@ -679,21 +540,19 @@ export function createWorld(options: WorldOptions) {
       object.x += object.vx * DT;
       object.y += object.vy * DT;
     }
-    if (object.fighter && fighter) {
-      animate(object, fighter);
-      const zone = level.blast ?? { x: -100, y: -200, w: level.width * level.tileSize + 200, h: level.height * level.tileSize + 300 };
-      if (!overlaps(object, zone)) knockedOut(object);
-    } else if (object.body !== "none") {
+    if (object.body !== "none") {
       const outside = !overlaps(object, { x: 0, y: 0, w: level.width * level.tileSize, h: level.height * level.tileSize });
       if (outside && !object.outside) later(object, "onOutOfBounds");
       object.outside = outside;
     }
   }
 
+  const listens = (object: WorldObject, ...events: string[]) => object.scripts.length > 0 || events.some((e) => object.events[e]);
+
   function touches() {
-    const active = state.objects.filter((o) => o.body !== "none" && !o.fighter?.out);
+    const active = state.objects.filter((o) => o.body !== "none");
     for (const object of active) {
-      if (!object.scripts.length && !object.events.onTouch && !object.events.onLeft) continue;
+      if (!listens(object, "onTouch", "onLeft")) continue;
       const now = active.filter((other) => other !== object && overlaps(object, other)).map((o) => o.id);
       const before = object.touching;
       object.touching = now;
@@ -705,13 +564,42 @@ export function createWorld(options: WorldOptions) {
     }
   }
 
-  /** A player pressing "use" while on an object. */
+  /** Named boxes meeting: `onOverlap(other, mine, theirs)`, once each time they begin to. */
+  function tagged() {
+    const boxed = state.objects.map((object) => ({ object, boxes: boxesOf(object).tagged })).filter((o) => o.boxes.length);
+    for (const { object, boxes } of boxed) {
+      if (!listens(object, "onOverlap")) continue;
+      const now = new Map<string, [WorldObject, string, string]>();
+      for (const other of boxed) {
+        if (other.object === object) continue;
+        for (const mine of boxes) {
+          for (const theirs of other.boxes) {
+            if (overlaps(mine, theirs)) now.set(JSON.stringify([other.object.id, mine.tag, theirs.tag]), [other.object, mine.tag, theirs.tag]);
+          }
+        }
+      }
+      const earlier = object.overlapping;
+      object.overlapping = [...now.keys()];
+      for (const [key, [other, mine, theirs]] of now) if (!earlier.includes(key)) dispatch(object, "onOverlap", [handle(other), mine, theirs]);
+    }
+    for (const object of state.objects) if (!boxed.some((o) => o.object === object)) object.overlapping = [];
+  }
+
+  /** A player pressing "use" while on an object, or pointing at one and pressing. */
   function uses() {
-    for (const player of state.objects) {
-      if (player.player === null || player.fighter?.out) continue;
-      if (!inputs[player.player]?.use || state.previous[player.player]?.use) continue;
+    for (const [player, input] of Object.entries(inputs)) {
+      const earlier = state.previous[player];
+      if (input.pointer?.down && !earlier?.pointer?.down) {
+        const { x, y } = input.pointer;
+        // The one drawn last is on top.
+        const top = [...state.objects].reverse().find((o) => o.visible && o.type !== LEVEL && overlaps(o, { x, y, w: 1, h: 1 }));
+        if (top) dispatch(top, "onClick", [Number(player)]);
+      }
+    }
+    for (const user of state.objects) {
+      if (user.player === null || !inputs[user.player]?.buttons.use || state.previous[user.player]?.buttons.use) continue;
       for (const object of state.objects) {
-        if (object !== player && object.body !== "none" && overlaps(object, player)) dispatch(object, "onUse", [handle(player)]);
+        if (object !== user && object.body !== "none" && overlaps(object, user)) dispatch(object, "onUse", [handle(user)]);
       }
     }
   }
@@ -760,8 +648,8 @@ export function createWorld(options: WorldOptions) {
     queue = [];
   }
 
-  function step(buttons: Record<number, Buttons> = {}): Output[] {
-    inputs = buttons;
+  function step(players: Record<number, PlayerInput> = {}): Output[] {
+    inputs = players;
     output = [];
     if (state.freeze > 0) {
       state.freeze--;
@@ -781,8 +669,8 @@ export function createWorld(options: WorldOptions) {
       for (const script of object.scripts) {
         for (const info of scripts[script]?.meta.functions ?? []) {
           for (const name of info.on) {
-            const button = name.startsWith("button:") ? (name.slice(7) as "jump") : null;
-            if (button && inputs[object.player]?.[button] && !state.previous[object.player]?.[button]) call(object, script, info.name);
+            const button = name.startsWith("button:") ? name.slice(7) : null;
+            if (button && inputs[object.player]?.buttons[button] && !state.previous[object.player]?.buttons[button]) call(object, script, info.name);
           }
         }
       }
@@ -802,13 +690,13 @@ export function createWorld(options: WorldOptions) {
       dispatch(object, "onTick");
     }
     for (const object of [...state.objects]) physics(object);
-    for (const object of state.objects) if (object.fighter?.move) strike(object);
     touches();
+    tagged();
     uses();
     animationEnds();
     frameEvents();
     drain();
-    state.previous = structuredClone(buttons);
+    state.previous = structuredClone(players);
     state.tick++;
     return output;
   }

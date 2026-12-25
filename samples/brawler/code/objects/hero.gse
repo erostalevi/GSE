@@ -1,0 +1,160 @@
+// Everything about fighting is here. The engine only moves boxes and reports overlaps.
+@tunable("Run speed", 60, 300, 130)
+const SPEED = 130;
+@tunable("Jump", 150, 600, 330)
+const JUMP = 330;
+const FALL = 360;
+const DASH = { speed: 300, ticks: 9 };
+const TINTS = ["", "#7f9cff", "#7bd88f", "#c792ea"];
+
+// damage, push, push growth per percent, angle, hit stop in seconds, lunge forward and up
+const ATTACKS = {
+  jab: { damage: 4, push: 80, growth: 1.6, angle: 40, stop: 0.07, forward: 0, rise: 0 },
+  side: { damage: 10, push: 150, growth: 2.4, angle: 35, stop: 0.12, forward: 130, rise: 0 },
+  up: { damage: 8, push: 160, growth: 2.2, angle: 85, stop: 0.07, forward: 0, rise: 260 },
+  down: { damage: 9, push: 130, growth: 2, angle: 70, stop: 0.07, forward: 0, rise: 0 },
+  air: { damage: 7, push: 110, growth: 1.8, angle: 50, stop: 0.07, forward: 0, rise: 0 },
+};
+
+@watch("Percent")
+let percent = 0;
+let lives = 3;
+let jumps = 1;
+let airDash = true;
+let dashing = 0;
+let stun = 0;
+let safe = 0;
+let attacking = false;
+
+function onLoad() {
+  self.tint = TINTS[self.player % TINTS.length];
+  if (self.x > level.width / 2) self.facing = -1;
+  show();
+}
+
+function show() {
+  const colors = ["#ffd166", "#7f9cff", "#7bd88f", "#c792ea"];
+  hud("player" + self.player, `P${self.player + 1} ${Math.round(percent)}%  ${"●".repeat(Math.max(0, lives))}`,
+    { x: 77 + self.player * 77, y: 208, color: colors[self.player % colors.length] });
+}
+
+function onTick() {
+  if (self.props.out) return;
+  if (safe > 0) safe--;
+  self.visible = safe % 10 <= 6;
+  self.drop = button("down");
+  if (self.ground) {
+    jumps = 1;
+    airDash = true;
+  }
+  if (stun > 0) {
+    stun--;
+    self.clip = "hurt";
+    self.vx = approach(self.vx, 0, 200 * dt);
+  } else if (attacking) {
+    if (self.ground) self.vx = approach(self.vx, 0, 900 * dt);
+  } else if (dashing > 0) {
+    dashing--;
+    if (dashing === 0) {
+      self.vx *= 0.4;
+      self.gravity = 1;
+    }
+  } else {
+    move();
+  }
+  if (self.vy > FALL) self.vy = FALL;
+  if (self.x < -64 || self.x > level.width + 64 || self.y < -128 || self.y > level.height + 64) knockOut();
+}
+
+function move() {
+  const direction = axis("left", "right");
+  if (direction) self.facing = direction;
+  self.vx = approach(self.vx, direction * SPEED, (self.ground ? 1600 : 900) * dt);
+  if (pressed("jump") && (self.ground || jumps > 0)) {
+    self.vy = self.ground ? -JUMP : -JUMP * 0.9;
+    if (!self.ground) jumps--;
+    sound("jump");
+  }
+  // A short press gives a short hop.
+  if (released("jump") && self.vy < 0) self.vy *= 0.5;
+  if (pressed("dash") && (self.ground || airDash)) {
+    dashing = DASH.ticks;
+    self.vx = self.facing * DASH.speed;
+    self.vy = 0;
+    self.gravity = 0;
+    if (!self.ground) airDash = false;
+    effect("dust", { x: self.x + self.w / 2, y: self.y + self.h });
+  }
+  if (pressed("attack")) attack(direction);
+  else if (dashing > 0) self.clip = "dash";
+  else if (!self.ground) self.clip = self.vy < 0 ? "jump" : "fall";
+  else self.clip = Math.abs(self.vx) > 10 ? "run" : "idle";
+}
+
+function attack(direction) {
+  const name = button("up") ? "up" : !self.ground ? "air" : button("down") ? "down" : direction ? "side" : "jab";
+  const chosen = ATTACKS[name];
+  attacking = true;
+  if (chosen.forward) self.vx = self.facing * chosen.forward;
+  if (chosen.rise) self.vy = -chosen.rise;
+  self.play(name);
+}
+
+function onAnimationEnd(clip) {
+  if (ATTACKS[clip]) attacking = false;
+}
+
+// A "hit" box of one player meeting the "hurt" box of another, once per swing.
+function onOverlap(other, mine, theirs) {
+  if (mine !== "hit" || theirs !== "hurt" || !ATTACKS[self.clip]) return;
+  other.send("takeHit", self.clip, self.facing);
+}
+
+function takeHit(name, facing) {
+  if (self.props.out || safe > 0) return;
+  const attack = ATTACKS[name];
+  percent += attack.damage;
+  const speed = attack.push + attack.growth * percent;
+  const angle = (attack.angle * Math.PI) / 180;
+  self.vx = Math.cos(angle) * speed * facing;
+  self.vy = -Math.sin(angle) * speed;
+  self.gravity = 1;
+  stun = Math.min(90, Math.round(speed / 12));
+  attacking = false;
+  dashing = 0;
+  self.clip = "hurt";
+  freeze(attack.stop);
+  sound("hit");
+  effect("spark", { x: self.x + self.w / 2, y: self.y + self.h / 2 });
+  shake(Math.min(0.7, speed / 700));
+  show();
+}
+
+function knockOut() {
+  sound("out");
+  effect("out", { x: self.x, y: self.y });
+  shake(0.8);
+  lives--;
+  percent = 0;
+  stun = 0;
+  dashing = 0;
+  attacking = false;
+  self.gravity = 1;
+  self.vx = 0;
+  self.vy = 0;
+  const spawn = level.spawns[self.player % level.spawns.length];
+  self.x = spawn.x;
+  self.y = spawn.y;
+  safe = 90;
+  show();
+  if (lives > 0) return;
+  self.props.out = true;
+  self.visible = false;
+  self.gravity = 0;
+  self.x = -1000;
+  const left = level.all().filter((o) => o.player !== null && !o.props.out);
+  if (left.length === 1) {
+    hud("winner", `Player ${left[0].player + 1} wins  (R to play again)`, { y: 72 });
+    level.end();
+  }
+}

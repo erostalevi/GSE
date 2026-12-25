@@ -11,7 +11,7 @@ const sample = join(import.meta.dirname, "../../../samples/brawler");
 
 async function copy() {
   const dir = await mkdtemp(join(tmpdir(), "gse-studio-"));
-  for (const folder of ["levels", "objects", "fighters", "sheets", "fx", "code", "assets"]) {
+  for (const folder of ["levels", "objects", "input", "sheets", "fx", "code", "assets"]) {
     await cp(join(sample, folder), join(dir, folder), { recursive: true });
   }
   await writeFile(join(dir, "package.json"), "{}");
@@ -29,7 +29,7 @@ test("each object lists the events it can receive and the ones it sends", async 
   const { events } = await (await openProject(await copy())).overview();
   assert.deepEqual(events.spring.emits, [{ name: "bounced", label: "Bounced", declared: true }]);
   assert.deepEqual(events.spring.listens.filter((e) => e.handled).map((e) => e.name), ["onTouch"]);
-  assert.deepEqual(events.hero.listens.map((e) => e.name), ["onLoad", "onStart", "onTick", "onDestroy", "onTouch", "onLeft", "onUse", "onHit", "onLand", "onBump", "onJump", "onAttack", "onStrike", "onKnockout", "onWin", "onAnimationEnd"]);
+  assert.deepEqual(events.hero.listens.map((e) => e.name), ["onLoad", "onStart", "onTick", "onDestroy", "onTouch", "onLeft", "onUse", "onClick", "onOverlap", "onLand", "onBump", "onAnimationEnd", "onOutOfBounds"]);
 });
 
 test("only game files can be read or written, and data is checked", async () => {

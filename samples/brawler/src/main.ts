@@ -10,7 +10,7 @@ async function online(wanted: string) {
   const client = createNetClient({ game: rules, master: nativeConfig()?.multiplayer?.master ?? "http://127.0.0.1:20090" });
   await client.start();
   const room = wanted === "create" ? await client.createRoom() : wanted ? await client.joinRoom(wanted) : await client.quickMatch();
-  document.title = `GSE Brawler · room ${room.code}`;
+  document.title = `${document.title.split(" · ")[0]} · room ${room.code}`;
   let lost = false;
   room.on((event) => void (lost ||= event === "lost"));
   const listeners = new Set<(output: Output) => void>();

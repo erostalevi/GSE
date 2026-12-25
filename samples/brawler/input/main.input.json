@@ -1,0 +1,67 @@
+{
+  "format": 1,
+  "players": [
+    {
+      "left": [
+        "KeyA",
+        "PadLeft"
+      ],
+      "right": [
+        "KeyD",
+        "PadRight"
+      ],
+      "up": [
+        "KeyW",
+        "PadUp"
+      ],
+      "down": [
+        "KeyS",
+        "PadDown"
+      ],
+      "jump": [
+        "Space",
+        "Pad0"
+      ],
+      "attack": [
+        "KeyF",
+        "Mouse0",
+        "Pad2"
+      ],
+      "dash": [
+        "KeyG",
+        "ShiftLeft",
+        "Pad1"
+      ],
+      "use": [
+        "KeyE",
+        "Pad3"
+      ]
+    },
+    {
+      "left": [
+        "ArrowLeft"
+      ],
+      "right": [
+        "ArrowRight"
+      ],
+      "up": [
+        "ArrowUp"
+      ],
+      "down": [
+        "ArrowDown"
+      ],
+      "jump": [
+        "Slash"
+      ],
+      "attack": [
+        "Period"
+      ],
+      "dash": [
+        "Comma"
+      ],
+      "use": [
+        "ShiftRight"
+      ]
+    }
+  ]
+}

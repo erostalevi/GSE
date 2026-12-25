@@ -1,22 +1,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { compile } from "../../compile/src/index.ts";
+import { actionsOf, DEFAULT_INPUT } from "../src/formats.ts";
 import { toBits, worldRules, type OnlineState } from "../src/online.ts";
+
+const walk = (await import(`data:text/javascript,${encodeURIComponent(compile(`function onTick() { self.vx = 100 * axis("left", "right"); }`, "objects/walk").code)}`)).default;
+const bits = (buttons: Record<string, boolean>) => toBits(actionsOf(DEFAULT_INPUT), buttons);
 
 const row = (value: number) => Array(20).fill(value).join(",");
 const rules = worldRules("test", {
   start: "arena",
-  scripts: {},
+  scripts: { "../code/objects/walk.gse": walk },
   json: {
     "../levels/arena.level.json": {
       format: 1, width: 20, height: 10, tileSize: 16, tileset: "tiles",
       layers: [{ name: "ground", kind: "solid", rows: [...Array(8).fill(row(0)), row(1), row(1)] }],
       objects: [], spawns: [{ x: 100, y: 100 }, { x: 130, y: 100 }],
     },
-    "../objects/hero.object.json": { format: 1, w: 10, h: 16, body: "dynamic", fighter: "hero" },
-    "../fighters/hero.fighter.json": {
-      format: 1, speed: 100, jump: 300, gravity: 900, fall: 400, weight: 1, airJumps: 1, dash: { speed: 300, ticks: 8 },
-      clips: { idle: "idle", run: "run", jump: "jump", fall: "fall", dash: "dash", hurt: "hurt" }, moves: {},
-    },
+    "../objects/hero.object.json": { format: 1, w: 10, h: 16, body: "dynamic", player: true, code: "objects/walk" },
   },
 });
 
@@ -32,7 +33,7 @@ test("the match waits for two players, then moves the one who pressed", () => {
   assert.deepEqual(state.seats, { a: 0, b: 1 });
   for (let i = 0; i < 40; i++) rules.tick((state = send(state)));
   const before = state.world.objects.map((o) => o.x);
-  rules.applyInput(state, "b", { buttons: toBits({ right: true }) });
+  rules.applyInput(state, "b", { buttons: bits({ right: true }) });
   // Released before the next tick: the tap still counts once.
   rules.applyInput(state, "b", { buttons: 0 });
   rules.tick(state);
@@ -58,7 +59,7 @@ test("a free seat is reused, and input from the network is checked", () => {
 test("buttons pressed while waiting do not fire when the match starts", () => {
   const state = rules.setup();
   rules.join(state, "a");
-  rules.applyInput(state, "a", { buttons: toBits({ jump: true }) });
+  rules.applyInput(state, "a", { buttons: bits({ a: true }) });
   rules.tick(state);
   assert.deepEqual(state.tapped, {});
 });

@@ -1,1 +1,10 @@
-{"format":1,"sheet":"hero","w":12,"h":17,"body":"dynamic","fighter":"hero","props":{}}
+{
+  "format": 1,
+  "sheet": "hero",
+  "w": 12,
+  "h": 17,
+  "body": "dynamic",
+  "player": true,
+  "code": "objects/hero",
+  "props": {}
+}

@@ -14,7 +14,10 @@ off the arena. Three stocks each.
 P pause · O one step · [ ] rewind and forward (hold dash for a second at a time) · B boxes ·
 R restart · M mute. Gamepad: A jump, X attack, B dash.
 
-The level, fighter, sheets and effects are JSON files; `code/objects/spring.gse` is a script.
+The level, sheets, effects and input actions are JSON files. All the fighting rules (moves,
+damage, lives, winning) are this game's own script, `code/objects/hero.gse`: the engine knows
+nothing about them. The hit areas are the boxes tagged `hit` and `hurt` on the animation
+frames.
 
 Art, sounds and music: Stomper by Luis Zuno (@ansimuz), see `assets/LICENSE-stomper.txt`.
 

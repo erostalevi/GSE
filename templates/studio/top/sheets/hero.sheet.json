@@ -1,0 +1,146 @@
+{
+  "format": 1,
+  "images": [
+    "assets/player/run1.png",
+    "assets/player/run2.png",
+    "assets/player/run3.png",
+    "assets/player/run4.png",
+    "assets/player/run5.png",
+    "assets/player/run6.png",
+    "assets/player/run7.png",
+    "assets/player/run8.png",
+    "assets/player/run9.png",
+    "assets/player/run10.png",
+    "assets/player/Jump.png",
+    "assets/player/fall.png"
+  ],
+  "frames": [
+    {
+      "i": 0,
+      "x": 0,
+      "y": 0,
+      "w": 32,
+      "h": 21
+    },
+    {
+      "i": 1,
+      "x": 0,
+      "y": 0,
+      "w": 32,
+      "h": 21
+    },
+    {
+      "i": 2,
+      "x": 0,
+      "y": 0,
+      "w": 32,
+      "h": 21
+    },
+    {
+      "i": 3,
+      "x": 0,
+      "y": 0,
+      "w": 32,
+      "h": 21
+    },
+    {
+      "i": 4,
+      "x": 0,
+      "y": 0,
+      "w": 32,
+      "h": 21
+    },
+    {
+      "i": 5,
+      "x": 0,
+      "y": 0,
+      "w": 32,
+      "h": 21
+    },
+    {
+      "i": 6,
+      "x": 0,
+      "y": 0,
+      "w": 32,
+      "h": 21
+    },
+    {
+      "i": 7,
+      "x": 0,
+      "y": 0,
+      "w": 32,
+      "h": 21
+    },
+    {
+      "i": 8,
+      "x": 0,
+      "y": 0,
+      "w": 32,
+      "h": 21
+    },
+    {
+      "i": 9,
+      "x": 0,
+      "y": 0,
+      "w": 32,
+      "h": 21
+    },
+    {
+      "i": 10,
+      "x": 0,
+      "y": 0,
+      "w": 32,
+      "h": 21
+    },
+    {
+      "i": 11,
+      "x": 0,
+      "y": 0,
+      "w": 32,
+      "h": 21
+    }
+  ],
+  "clips": {
+    "idle": {
+      "frames": [
+        0
+      ],
+      "fps": 1,
+      "mode": "loop"
+    },
+    "run": {
+      "frames": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "fps": 18,
+      "mode": "loop"
+    },
+    "jump": {
+      "frames": [
+        10
+      ],
+      "fps": 1,
+      "mode": "loop"
+    },
+    "fall": {
+      "frames": [
+        11
+      ],
+      "fps": 1,
+      "mode": "loop"
+    }
+  },
+  "anchor": [
+    0.5,
+    1
+  ]
+}

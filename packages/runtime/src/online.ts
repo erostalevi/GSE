@@ -3,26 +3,29 @@
  * the only authority. `worldRules` is a game definition for `@gse/net`; players send the
  * buttons they hold and get the whole world back.
  */
-import { parseFighter, parseLevel, parseObjectType, parseSheet } from "./formats.ts";
+import { actionsOf, DEFAULT_INPUT, parseInput, parseLevel, parseObjectType, parseSheet } from "./formats.ts";
 import { byName, type GameFiles } from "./player.ts";
-import { BUTTONS, createWorld, type Buttons, type Output, type WorldState } from "./world.ts";
+import { createWorld, type Buttons, type Output, type PlayerInput, type WorldState } from "./world.ts";
 
 export interface OnlineState {
   world: WorldState;
-  /** Player id to fighter number. */
+  /** Player id to player number. */
   seats: Record<string, number>;
   /** Buttons held now, and pressed since the last tick, so a quick tap is not lost. */
   held: Record<string, number>;
   tapped: Record<string, number>;
+  pointers: Record<string, PlayerInput["pointer"]>;
 }
 
 export interface OnlineInput {
   buttons: number;
   restart?: boolean;
+  pointer?: PlayerInput["pointer"];
 }
 
-export const toBits = (buttons: Buttons) => BUTTONS.reduce((bits, name, i) => (buttons[name] ? bits | (1 << i) : bits), 0);
-const fromBits = (bits: number): Buttons => Object.fromEntries(BUTTONS.map((name, i) => [name, !!(bits & (1 << i))]));
+/** Held actions as one number, by their place in the game's list of actions. */
+export const toBits = (actions: readonly string[], buttons: Buttons) => actions.reduce((bits, name, i) => (buttons[name] ? bits | (1 << i) : bits), 0);
+const fromBits = (actions: readonly string[], bits: number): Buttons => Object.fromEntries(actions.map((name, i) => [name, !!(bits & (1 << i))]));
 
 /** A short fingerprint, so a client with other files cannot join. */
 function fingerprint(value: string): string {
@@ -35,11 +38,11 @@ export function worldRules(id: string, files: Pick<GameFiles, "json" | "scripts"
   const level = byName(files.json, "levels", "level", parseLevel)[files.start];
   if (!level) throw new Error(`there is no level called "${files.start}"`);
   const types = byName(files.json, "objects", "object", parseObjectType);
-  const fighters = byName(files.json, "fighters", "fighter", parseFighter);
+  const actions = actionsOf(byName(files.json, "input", "input", parseInput).main ?? DEFAULT_INPUT);
   const sheets = byName(files.json, "sheets", "sheet", parseSheet);
   const scripts = Object.fromEntries(Object.entries(files.scripts).map(([path, module]) => [path.replace(/^.*?code\//, "").replace(/\.gse$/, ""), module]));
   const players = files.players ?? 2;
-  const make = () => createWorld({ level, types, fighters, sheets, scripts, players, seed: 1 + Math.floor(Math.random() * 1e6), saved: {}, onError: console.error });
+  const make = () => createWorld({ level, types, sheets, scripts, players, seed: 1 + Math.floor(Math.random() * 1e6), saved: {}, onError: console.error });
   // One simulation is reused for every room: each tick loads that room's state.
   const world = make();
   // `@local` values are not part of the state, so each room has its own.
@@ -53,7 +56,7 @@ export function worldRules(id: string, files: Pick<GameFiles, "json" | "scripts"
     mode: "realtime" as const,
     tickRate: 60,
     maxPlayers: players,
-    setup: (): OnlineState => ({ world: plain(make().snapshot()), seats: {}, held: {}, tapped: {} }),
+    setup: (): OnlineState => ({ world: plain(make().snapshot()), seats: {}, held: {}, tapped: {}, pointers: {} }),
     join(state: OnlineState, playerId: string) {
       const taken = new Set(Object.values(state.seats));
       let seat = 0;
@@ -64,22 +67,26 @@ export function worldRules(id: string, files: Pick<GameFiles, "json" | "scripts"
       delete state.seats[playerId];
       delete state.held[playerId];
       delete state.tapped[playerId];
+      delete state.pointers[playerId];
     },
     parseInput(raw: unknown): OnlineInput | null {
       const input = raw as OnlineInput | null;
-      if (!Number.isInteger(input?.buttons) || input!.buttons < 0 || input!.buttons >= 1 << BUTTONS.length) return null;
-      return { buttons: input!.buttons, restart: input!.restart === true };
+      if (!Number.isInteger(input?.buttons) || input!.buttons < 0 || input!.buttons >= 1 << actions.length) return null;
+      const at = input!.pointer;
+      const pointer = at && Number.isFinite(at.x) && Number.isFinite(at.y) ? { x: at.x, y: at.y, down: at.down === true } : undefined;
+      return { buttons: input!.buttons, restart: input!.restart === true, ...(pointer && { pointer }) };
     },
     applyInput(state: OnlineState, playerId: string, input: OnlineInput) {
       state.held[playerId] = input.buttons;
       state.tapped[playerId] = (state.tapped[playerId] ?? 0) | input.buttons;
-      if (input.restart && state.world.winner !== null) {
+      state.pointers[playerId] = input.pointer;
+      if (input.restart && state.world.ended) {
         state.world = plain(make().snapshot());
         locals.delete(state);
       }
     },
     tick(state: OnlineState, _dt: number, context?: { emit(name: string, data?: unknown): void }) {
-      // Wait for an opponent.
+      // Wait for a second player, in games that have one.
       if (Object.keys(state.seats).length < Math.min(2, players)) {
         // Or everything pressed while waiting would happen at once.
         state.tapped = {};
@@ -87,9 +94,9 @@ export function worldRules(id: string, files: Pick<GameFiles, "json" | "scripts"
       }
       if (!locals.has(state)) locals.set(state, new Map());
       world.restore(state.world, locals.get(state));
-      const inputs: Record<number, Buttons> = {};
+      const inputs: Record<number, PlayerInput> = {};
       for (const [playerId, seat] of Object.entries(state.seats)) {
-        inputs[seat] = fromBits((state.held[playerId] ?? 0) | (state.tapped[playerId] ?? 0));
+        inputs[seat] = { buttons: fromBits(actions, (state.held[playerId] ?? 0) | (state.tapped[playerId] ?? 0)), pointer: state.pointers[playerId] };
       }
       for (const output of world.step(inputs)) context?.emit("output", output);
       state.tapped = {};

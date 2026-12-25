@@ -12,7 +12,7 @@ editor page talks to.
 
 ```mermaid
 flowchart LR
-  files[levels, objects, fighters, sheets, fx JSON] --> player[runtime: runGame]
+  files[levels, objects, sheets, fx, input JSON] --> player[runtime: runGame]
   scripts[code/*.gse] --> compile[compile + Vite plugin] --> player
   player --> world[runtime: world, fixed steps]
   ui[Studio windows] <-->|token, cookie, change events| service[studio service] <--> files
@@ -31,7 +31,7 @@ flowchart LR
 | `packages/studio` | Project operations (`project.ts`) and HTTP service (`server.ts`) |
 | `packages/cli` | `gse studio [folder]`, `compile` added to synced libraries |
 | `host` | `localFrames`: the Studio window may frame other ports on 127.0.0.1 |
-| `samples/brawler` | Two-player fighter made of Studio files, with Stomper art and its license |
+| `samples/brawler` | Two-player fighting game made of Studio files; all its rules are scripts. Stomper art and its license |
 | `scripts/set-version.mjs` | Covers `compile` |
 | `packages/studio/web` | The editor page (plain TypeScript, CodeMirror, canvas), built into `ui/` |
 | `packages/cli/src/commands/studio*.ts` | Start window, project templates, recent and trusted folders, windows |
@@ -47,13 +47,13 @@ flowchart LR
 
 | Screen | What it does |
 |---|---|
-| Start (720x480) | Recent projects, open a folder, create from Starter or Arena |
+| Start (720x480) | Recent projects, open a folder, create from Side view or Top view |
 | Level | Layers, brush/rectangle/fill/eraser/picker, objects, inspector, spawns, bounds, context menu with Play from here |
 | Events | What an object receives and sends; link shared functions with parameters |
 | Code | Folder tree with search (name or text), tabs, up to three side by side, tunables, handlers, problems, rename with references updated |
 | Play | The game in a frame: pause, step, 10 s rewind, boxes, tunable sliders, watched values |
-| Sprites | Image and XML atlas import, grid slicing, clips, frame order, anchor, hurt and hit boxes, onion skin |
-| Characters | Movement values, animations, actions with timing, combat values, sound, effect, on hit handler, knockback preview at 0, 60 and 120% |
+| Sprites | Image and XML atlas import, grid slicing, clips, frame order, anchor, named boxes, onion skin |
+| Input | Actions and the keys, mouse and gamepad buttons of each player |
 | Sounds | Import, audition, name, volume and variation, particle presets |
 
 ## Several windows
@@ -84,15 +84,14 @@ change, so edits made in one (or in another editor) appear in the others.
 `signal()` declares a sent event; the compiler records `emits` and `listens`, and the
 service's project overview returns them per object type and per placed object (`events`).
 
-Built in events are named `onLoad`, `onTouch`, `onHit` and so on (table in EDITOR_SPEC.md
+Built in events are named `onLoad`, `onTouch`, `onOverlap` and so on (table in EDITOR_SPEC.md
 section 8). All are sent by the engine, including level scripts.
 
 A sheet clip may name an event per frame position (Sprites screen). It goes only to the
-object showing that frame: its `@on("name")` functions and linked handlers. An action may
-link shared handlers that run on whatever it hits (`moves.<name>.onHit`).
+object showing that frame: its `@on("name")` functions and linked handlers.
 
 In Play, an error from a shared handler has "Turn this handler off", which removes its
-links from levels, objects and actions; undo restores them. The code editor completes
+links from levels and objects; undo restores them. The code editor completes
 `self.`, `level.`, the script functions, decorators and event names.
 
 ## History and Git
@@ -237,7 +236,7 @@ A second automated review of the new code found these; all are fixed.
 - By hand in a browser: painting and undo, events and handler linking, typing through
   autosave, outside edits, rename, tunable saving, play, pause, play from here, image
   import, start window, host and guest on one machine, in-game building, an online match
-  between two tabs with a real master and game server, completion, knockback preview,
+  between two tabs with a real master and game server, completion,
   turning off a failing handler.
 - On macOS: an install into a temporary folder, new projects from it built, and the
   installed "GSE Studio" app opened its window and connected. Two native windows together
@@ -258,3 +257,43 @@ A second automated review of the new code found these; all are fixed.
 Git for Windows refuses Node's `os.devNull` (`\\.\nul`) as a config file, so History did not
 start. Studio now gives Git `/dev/null`, which it accepts on every system. Tests now end on
 failure instead of waiting on open servers, and a CI job stops after 30 minutes.
+
+## A general engine (no genre rules)
+
+**Goal.** GSE and Studio serve any 2D game. The rules of one game (moves, damage, lives, a
+jump and attack controller, winning) had been built into the engine and the editor.
+
+**Removed.** `fighters/*.fighter.json` and the Characters screen; the five fixed moves and the
+run/jump/dash controller; damage percent, lives, knockback and its preview; the win rule and the
+fixed score line; fixed button names; `hurt`/`hit` boxes; level `blast` bounds; events
+`onHit`, `onJump`, `onAttack`, `onStrike`, `onKnockout`, `onWin`; the Arena template.
+
+**General replacements.**
+
+| Instead of | Now |
+|---|---|
+| Built in movement | The game's script, with `axis`, `pressed`, `released`, `approach` |
+| Fighter | `"player": true` on any object type |
+| Fixed buttons | `input/main.input.json`: your actions and each player's keys (Input screen) |
+| Hurt and hit boxes | Boxes with your own tags on frames; `onOverlap(other, mine, theirs)` |
+| Score line | `hud(key, text, options)` |
+| Hit stop, win | `freeze(seconds)`, `level.end()` |
+| Fixed gravity | Level `gravity`, and `gravity` per object type or `self.gravity` |
+| Mouse games | `pointer.x/y/down` and `onClick` |
+| Player tints | `self.tint` |
+
+Templates: Side view and Top view (`templates/studio/`). The brawler sample keeps its
+behaviour in `code/objects/hero.gse`.
+
+**Files.** `runtime/src/{formats,world,player,online}.ts`, `compile/src/index.ts`,
+`studio/src/project.ts`, `studio/web/*` (new `input.ts`), `cli/src/commands/studioProjects.ts`,
+`templates/studio/`, `samples/brawler`.
+
+**Risks.** Projects made before this have fighter files and `hurt`/`hit` boxes that are now
+ignored; no conversion is offered, as nothing had been released. A script cannot name its own
+variables like the new built ins (`axis`, `hud`, `pointer`...). Object against object solid
+collision, grids and tweening are still not provided.
+
+**Tests.** 114 unit tests and the brawler's three; by hand, a Side view project in Studio:
+Input screen, drawing a tagged box, Play. Not tried: Top view in a window, online play between
+two machines after the change, `onClick` in a browser.

@@ -5,7 +5,8 @@ import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/space-grotesk/700.css";
 import "./style.css";
 import { TABS, type App, type View } from "./app.ts";
-import { charactersView, soundsView } from "./assets.ts";
+import { soundsView } from "./assets.ts";
+import { inputView } from "./input.ts";
 import { codeView } from "./code.ts";
 import { api, createProject, h, menu, signIn, toast } from "./core.ts";
 import { openGit, openHistory } from "./history.ts";
@@ -22,7 +23,7 @@ let main = h("main");
 const footer = h("footer");
 
 const VIEWS: Record<App["tab"], (app: App) => View> = {
-  Level: levelView, Sprites: spritesView, Characters: charactersView, Sounds: soundsView, Code: codeView, Play: playView,
+  Level: levelView, Sprites: spritesView, Input: inputView, Sounds: soundsView, Code: codeView, Play: playView,
 };
 
 async function boot() {

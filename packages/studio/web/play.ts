@@ -37,12 +37,9 @@ async function turnOff(handler: string) {
   const unlink = (item: Linked) => {
     for (const [event, links] of Object.entries(item.events ?? {})) item.events![event] = links.filter((l) => l.handler !== handler);
   };
-  for (const path of app.project.overview.files.filter((f) => /^(levels|objects|fighters)\/.*\.json$/.test(f))) {
+  for (const path of app.project.overview.files.filter((f) => /^(levels|objects)\/.*\.json$/.test(f))) {
     if (!app.project.text(path)?.includes(`"${handler}"`)) continue;
-    await app.project.edit<Linked & { moves?: Record<string, { onHit?: { handler: string }[] }> }>(path, (data) => {
-      [data, ...(data.objects ?? [])].forEach(unlink);
-      for (const move of Object.values(data.moves ?? {})) if (move.onHit) move.onHit = move.onHit.filter((l) => l.handler !== handler);
-    });
+    await app.project.edit<Linked>(path, (data) => [data, ...(data.objects ?? [])].forEach(unlink));
   }
   toast(`${handler} is turned off. Undo brings it back.`);
 }

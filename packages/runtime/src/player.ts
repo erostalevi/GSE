@@ -6,7 +6,7 @@
 import { createAudio } from "./audio.ts";
 import { createCamera } from "./camera.ts";
 import { exportFile, importFile } from "./files.ts";
-import { parseEffects, parseFighter, parseLevel, parseObjectType, parseRows, parseSheet, type Level, type Sheet } from "./formats.ts";
+import { actionsOf, DEFAULT_INPUT, tagColor, parseEffects, parseInput, parseLevel, parseObjectType, parseRows, parseSheet, type Level, type Sheet } from "./formats.ts";
 import { createEffects } from "./fx.ts";
 import { createInput } from "./input.ts";
 import { createLoop } from "./loop.ts";
@@ -15,16 +15,17 @@ import { applyPlayerLevel, toPlayerLevel, MAX_OBJECTS } from "./maker.ts";
 import { embedded } from "./embed.ts";
 import { defaultStore } from "./save.ts";
 import { createScreen } from "./screen.ts";
-import { clipFrame, createWorld, LEVEL, TICKS, type Buttons, type Output, type ScriptModule, type WorldObject, type WorldState } from "./world.ts";
+import { clipFrame, createWorld, LEVEL, TICKS, type Output, type PlayerInput, type ScriptModule, type WorldObject, type WorldState } from "./world.ts";
 
 export interface GameFiles {
-  /** `import.meta.glob` results, keyed by path: levels, objects, fighters, sheets, fx. */
+  /** `import.meta.glob` results, keyed by path: levels, objects, sheets, fx, input. */
   json: Record<string, unknown>;
   assets: Record<string, string>;
   scripts: Record<string, ScriptModule>;
   /** Level to open when the address does not name one. */
   start: string;
   view?: { width: number; height: number };
+  /** How many local players; by default as many as the level has player objects. */
   players?: number;
   /** Lets players build on the level with Tab. */
   maker?: boolean;
@@ -37,7 +38,6 @@ export interface GameFiles {
 
 const HISTORY = TICKS * 10;
 const STASH = "gse:state";
-const TINTS = ["", "#7f9cff", "#7bd88f", "#c792ea"];
 
 /** "../levels/arena.level.json" with folder "levels" gives "arena". */
 export function byName<T>(files: Record<string, unknown>, folder: string, suffix: string, parse: (v: unknown, where: string) => T) {
@@ -59,7 +59,8 @@ export async function runGame(files: GameFiles) {
 
   const levels = byName(files.json, "levels", "level", parseLevel);
   const types = byName(files.json, "objects", "object", parseObjectType);
-  const fighters = byName(files.json, "fighters", "fighter", parseFighter);
+  const inputMap = byName(files.json, "input", "input", parseInput).main ?? DEFAULT_INPUT;
+  const actions = actionsOf(inputMap);
   const sheets = byName(files.json, "sheets", "sheet", parseSheet);
   const effectFiles = byName(files.json, "fx", "fx", parseEffects);
   const fx = { sounds: Object.assign({}, ...Object.values(effectFiles).map((f) => f.sounds)), effects: Object.assign({}, ...Object.values(effectFiles).map((f) => f.effects)) } as ReturnType<typeof parseEffects>;
@@ -121,7 +122,7 @@ export async function runGame(files: GameFiles) {
       }
     }
   }
-  const make = () => createWorld({ level: board, types, fighters, sheets, scripts, players: files.players ?? 2, seed: 1 + Math.floor(Math.random() * 1e6), saved, onError: fail });
+  const make = () => createWorld({ level: board, types, sheets, scripts, players: files.players, seed: 1 + Math.floor(Math.random() * 1e6), saved, onError: fail });
   let world = make();
 
   // Put a match back after a code change reloaded the page.
@@ -137,17 +138,22 @@ export async function runGame(files: GameFiles) {
   // "Play from here": put the first player at a point.
   const at = (query.get("at") ?? "").split(",").map(Number);
   if (at.length === 2 && at.every(Number.isFinite)) {
-    const hero = world.state.objects.find((o) => o.player === 0);
-    if (hero) Object.assign(hero, { x: at[0] - hero.w / 2, y: at[1] - hero.h });
+    const first = world.state.objects.find((o) => o.player === 0);
+    if (first) Object.assign(first, { x: at[0] - first.w / 2, y: at[1] - first.h });
   }
 
-  const input = createInput({
-    left0: ["KeyA", "PadLeft"], right0: ["KeyD", "PadRight"], up0: ["KeyW", "PadUp"], down0: ["KeyS", "PadDown"],
-    jump0: ["Space", "Pad0"], attack0: ["KeyF", "Mouse0", "Pad2"], dash0: ["KeyG", "ShiftLeft", "Pad1"], use0: ["KeyE", "Pad3"],
-    left1: ["ArrowLeft"], right1: ["ArrowRight"], up1: ["ArrowUp"], down1: ["ArrowDown"],
-    jump1: ["Slash"], attack1: ["Period"], dash1: ["Comma"], use1: ["ShiftRight"],
-    pause: ["KeyP"], step: ["KeyO"], build: ["Tab"], undo: ["KeyZ"], layer: ["KeyL"], reset: ["KeyN"], export: ["KeyX"], import: ["KeyI"], back: ["BracketLeft"], forward: ["BracketRight"], boxes: ["KeyB"], restart: ["KeyR"], mute: ["KeyM"],
-  });
+  // The game's own actions come first: a system key it uses is left to the game.
+  const bound = new Set(inputMap.players.flatMap((actionsFor) => Object.values(actionsFor).flat()));
+  const system = {
+    pause: "KeyP", step: "KeyO", build: "Tab", undo: "KeyZ", layer: "KeyL", reset: "KeyN", export: "KeyX", import: "KeyI",
+    back: "BracketLeft", forward: "BracketRight", boxes: "KeyB", restart: "KeyR", mute: "KeyM", fast: "ShiftLeft",
+    panLeft: "ArrowLeft", panRight: "ArrowRight", panUp: "ArrowUp", panDown: "ArrowDown",
+  };
+  const input = createInput(Object.fromEntries([
+    ...Object.entries(system).map(([name, code]) => [`gse:${name}`, bound.has(code) && !/^(pan|build|fast)/.test(name) ? [] : [code]]),
+    ...inputMap.players.flatMap((actionsFor, n) => Object.entries(actionsFor).map(([name, codes]) => [`${n}:${name}`, codes])),
+  ]));
+  const key = (name: keyof typeof system) => input.wasPressed(`gse:${name}`);
 
   let paused = false;
   let showBoxes = query.get("boxes") === "1";
@@ -172,16 +178,29 @@ export async function runGame(files: GameFiles) {
     }
   }
 
-  function buttons(): Record<number, Buttons> {
-    const read = (player: 0 | 1): Buttons =>
-      Object.fromEntries((["left", "right", "up", "down", "jump", "attack", "dash", "use"] as const).map((b) => [b, input.isDown(`${b}${player}`) || input.wasPressed(`${b}${player}`)]));
-    return { 0: read(0), 1: read(1) };
+  // Where the mouse or finger is, for the first player.
+  let pointer = { x: 0, y: 0, down: false, tapped: false };
+  const track = (event: PointerEvent) => {
+    const at = camera.toWorld(screen.toGame(event.clientX, event.clientY));
+    pointer = { ...pointer, x: at.x, y: at.y };
+  };
+  canvas.addEventListener("pointermove", track);
+  canvas.addEventListener("pointerdown", (event) => (track(event), (pointer.down = pointer.tapped = true)));
+  addEventListener("pointerup", () => (pointer.down = false));
+
+  function players(): Record<number, PlayerInput> {
+    const out = Object.fromEntries(inputMap.players.map((_, n) => [n, {
+      buttons: Object.fromEntries(actions.map((a) => [a, input.isDown(`${n}:${a}`) || input.wasPressed(`${n}:${a}`)])),
+      ...(n === 0 && { pointer: { x: pointer.x, y: pointer.y, down: pointer.down || pointer.tapped } }),
+    } as PlayerInput]));
+    pointer.tapped = false;
+    return out;
   }
 
   function advance() {
     // Moving on after rewinding replaces what came after.
     if (cursor >= 0 && cursor < history.length - 1) history.length = cursor + 1;
-    show(world.step(buttons()));
+    show(world.step(players()));
     history.push(world.snapshot());
     if (history.length > HISTORY) history.shift();
     cursor = history.length - 1;
@@ -281,13 +300,13 @@ export async function runGame(files: GameFiles) {
 
   function build(dt: number) {
     const speed = 220 * dt;
-    const held = (a: "left" | "right" | "up" | "down") => Number(input.isDown(`${a}0`) || input.isDown(`${a}1`));
-    camera.lookAt({ x: camera.x + (held("right") - held("left")) * speed, y: camera.y + (held("down") - held("up")) * speed });
-    if (input.wasPressed("layer")) target = (target + 1) % level.layers.length;
-    if (input.wasPressed("undo") && made.length) change(made.pop()!);
-    if (input.wasPressed("reset")) (keep(), change(level));
-    if (input.wasPressed("export")) void exportFile(`${levelName}.level.json`, JSON.stringify(toPlayerLevel(board))).then((ok) => (notice = ok ? "Saved to a file" : ""));
-    if (input.wasPressed("import")) {
+    const held = (a: "Left" | "Right" | "Up" | "Down") => Number(input.isDown(`gse:pan${a}`) || input.isDown(`0:${a.toLowerCase()}`));
+    camera.lookAt({ x: camera.x + (held("Right") - held("Left")) * speed, y: camera.y + (held("Down") - held("Up")) * speed });
+    if (key("layer")) target = (target + 1) % level.layers.length;
+    if (key("undo") && made.length) change(made.pop()!);
+    if (key("reset")) (keep(), change(level));
+    if (key("export")) void exportFile(`${levelName}.level.json`, JSON.stringify(toPlayerLevel(board))).then((ok) => (notice = ok ? "Saved to a file" : ""));
+    if (key("import")) {
       void importFile(["json"]).then((file) => {
         if (!file) return;
         if (file.text.length > 2_000_000) return void (notice = "That file is too large");
@@ -325,22 +344,30 @@ export async function runGame(files: GameFiles) {
 
   files.remote?.onOutput((output) => show([output]));
 
+  /** Keeps every player's object in view. */
+  function frame(dt: number) {
+    const shown = world.state.objects.filter((o) => o.player !== null && o.visible);
+    if (shown.length) camera.frame(shown.map((o) => ({ x: o.x + o.w / 2, y: o.y })), 90, dt, 1.4);
+    else camera.update(dt);
+  }
+
   function follow(dt: number) {
-    if (input.wasPressed("mute")) audio.muted = !audio.muted;
-    if (input.wasPressed("boxes")) showBoxes = !showBoxes;
-    files.remote!.send({ buttons: toBits(buttons()[0]), restart: input.wasPressed("restart") });
+    if (key("mute")) audio.muted = !audio.muted;
+    if (key("boxes")) showBoxes = !showBoxes;
+    const mine = players()[0];
+    files.remote!.send({ buttons: toBits(actions, mine.buttons), pointer: mine.pointer, restart: key("restart") });
     const state = files.remote!.world();
     if (state) world.restore(state);
     particles.update(dt);
     camera.update(dt);
-    camera.frame(world.state.objects.filter((o) => o.fighter && !o.fighter.out).map((o) => ({ x: o.x + o.w / 2, y: o.y })), 90, dt, 1.4);
+    frame(dt);
     input.endUpdate();
   }
 
   function update(dt: number) {
     input.poll();
     if (files.remote) return follow(dt);
-    if (files.maker && input.wasPressed("build")) {
+    if (files.maker && key("build")) {
       building = !building;
       drawing = null;
       notice = "";
@@ -351,18 +378,17 @@ export async function runGame(files: GameFiles) {
       camera.update(dt);
       return input.endUpdate();
     }
-    if (input.wasPressed("pause")) paused = !paused;
-    if (input.wasPressed("boxes")) showBoxes = !showBoxes;
-    if (input.wasPressed("mute")) audio.muted = !audio.muted;
-    if (input.wasPressed("restart")) restart();
-    if (input.wasPressed("back")) seek(cursor - (input.isDown("dash0") ? TICKS : 1));
-    if (input.wasPressed("forward")) seek(cursor + (input.isDown("dash0") ? TICKS : 1));
-    if (input.wasPressed("step") && paused) advance();
+    if (key("pause")) paused = !paused;
+    if (key("boxes")) showBoxes = !showBoxes;
+    if (key("mute")) audio.muted = !audio.muted;
+    if (key("restart")) restart();
+    if (key("back")) seek(cursor - (input.isDown("gse:fast") ? TICKS : 1));
+    if (key("forward")) seek(cursor + (input.isDown("gse:fast") ? TICKS : 1));
+    if (key("step") && paused) advance();
     if (!paused) advance();
     particles.update(paused ? 0 : dt);
     camera.update(dt);
-    const fighting = world.state.objects.filter((o) => o.fighter && !o.fighter.out);
-    camera.frame(fighting.map((o) => ({ x: o.x + o.w / 2, y: o.y })), 90, dt, 1.4);
+    frame(dt);
     input.endUpdate();
   }
 
@@ -425,15 +451,12 @@ export async function runGame(files: GameFiles) {
     const sheet = sheets[types[object.type].sheet ?? ""];
     const x = object.x + object.w / 2;
     const y = object.y + object.h;
-    // Blink while untouchable.
-    if (object.fighter && object.fighter.safe % 10 > 6) return;
     if (!sheet) {
       screen.context.fillStyle = "#8d99ae";
       screen.context.fillRect(object.x, object.y, object.w, object.h);
       return;
     }
-    const color = object.player === null ? "" : TINTS[object.player % TINTS.length];
-    drawFrame(sheet, clipFrame(sheet, object.clip, world.state.tick - object.clipSince), x, y, object.facing < 0, color);
+    drawFrame(sheet, clipFrame(sheet, object.clip, world.state.tick - object.clipSince), x, y, object.facing < 0, object.tint);
   }
 
   function render() {
@@ -454,24 +477,26 @@ export async function runGame(files: GameFiles) {
         for (const object of world.state.objects) {
           const boxes = world.boxes(object);
           context.strokeStyle = "#4cc9f0";
-          for (const b of boxes.hurt) context.strokeRect(b.x, b.y, b.w, b.h);
-          context.strokeStyle = "#ef233c";
-          for (const b of boxes.hit) context.strokeRect(b.x, b.y, b.w, b.h);
+          context.strokeRect(boxes.body.x, boxes.body.y, boxes.body.w, boxes.body.h);
+          for (const b of boxes.tagged) {
+            context.strokeStyle = tagColor(b.tag);
+            context.strokeRect(b.x, b.y, b.w, b.h);
+          }
         }
       }
     });
 
     if (building) return drawPalette();
+    let line = 0;
+    for (const item of Object.values(world.state.hud)) {
+      context.font = `bold ${item.size ?? 14}px monospace`;
+      context.textAlign = item.align ?? "center";
+      context.fillStyle = item.color ?? "#fff";
+      context.fillText(item.text, item.x ?? view.width / 2, item.y ?? (line += (item.size ?? 14) + 2));
+    }
     context.font = "bold 14px monospace";
     context.textAlign = "center";
-    const fighting = world.state.objects.filter((o) => o.fighter);
-    fighting.forEach((object, i) => {
-      const x = (view.width / (fighting.length + 1)) * (i + 1);
-      context.fillStyle = TINTS[object.player! % TINTS.length] || "#ffd166";
-      context.fillText(`P${object.player! + 1} ${Math.round(object.fighter!.percent)}%  ${"●".repeat(object.fighter!.stocks)}`, x, view.height - 8);
-    });
     context.fillStyle = "#fff";
-    if (world.state.winner !== null) context.fillText(`Player ${world.state.winner + 1} wins  (R to play again)`, view.width / 2, view.height / 3);
     const status = files.remote?.status?.();
     if (status) {
       const font = context.font;
